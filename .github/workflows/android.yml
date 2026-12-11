@@ -5,8 +5,9 @@ on:
     branches: [main, "feature/**"]
   workflow_dispatch:
 
+# Read-only by default; only the release job can write (to publish the APK).
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-${{ github.ref }}
@@ -22,7 +23,22 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SLEEP_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/sleepsound.jks"
+            echo "SLEEP_KEYSTORE=$RUNNER_TEMP/sleepsound.jks" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "::error title=No signing key::Add the SLEEP_KEYSTORE_B64 and SLEEP_KEYSTORE_PASSWORD secrets before releasing from main."
+            exit 1
+          else
+            echo "::warning::No signing key secret; this branch's APKs use a throwaway debug key."
+          fi
       - name: Unit tests and APKs
+        env:
+          SLEEP_KEYSTORE_PASSWORD: ${{ secrets.SLEEP_KEYSTORE_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew --no-daemon :core:test :app:assembleRelease :app:assembleReleaseAndroidTest 2>&1 | tee build.log || {
@@ -88,6 +104,8 @@ jobs:
     needs: device-test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
