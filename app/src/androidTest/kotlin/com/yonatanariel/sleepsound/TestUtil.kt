@@ -30,9 +30,19 @@ object T {
             Intent(ctx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        check(device.wait(Until.hasObject(By.pkg(pkg).depth(0)), 15_000)) { "App didn't open" }
+        check(device.wait(Until.hasObject(By.pkg(pkg)), 15_000)) {
+            "App didn't open. Top: ${device.currentPackageName}. Screen: ${texts()}. " +
+                sh("dumpsys activity activities").lines().filter { "mResumedActivity" in it || "topResumedActivity" in it || "ResumedActivity" in it }.take(4)
+        }
         device.waitForIdle()
     }
+
+    /** Visible texts, for failure messages. */
+    fun texts(): String = try {
+        device.findObjects(By.text(java.util.regex.Pattern.compile(".+"))).mapNotNull {
+            try { "${it.applicationPackage.substringAfterLast('.')}:${it.text}" } catch (_: Exception) { null }
+        }.take(40).joinToString(" | ")
+    } catch (e: Exception) { "?" }
 
     fun shot(name: String) {
         try {

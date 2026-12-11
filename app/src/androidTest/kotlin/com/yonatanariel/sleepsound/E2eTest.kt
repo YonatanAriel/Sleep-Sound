@@ -10,6 +10,7 @@ import android.os.PowerManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import com.yonatanariel.sleepsound.T.ctx
@@ -121,49 +122,63 @@ class E2eTest {
     }
 
     private fun pickInDocumentsUi(name: String) {
-        assertTrue(
-            "file picker didn't open",
-            device.wait(Until.hasObject(By.pkg(Pattern.compile(".*documentsui.*"))), 15_000),
-        )
+        val docs = Pattern.compile(".*documentsui.*")
+        assertTrue("file picker didn't open", device.wait(Until.hasObject(By.pkg(docs)), 15_000))
         device.waitForIdle()
         val tries = listOf<() -> Unit>(
             {},
             { openRoot("Downloads") },
             { openRoot("Audio") },
-            { openDeviceRoot(); device.wait(Until.findObject(By.text("Download")), 5_000)?.click() },
+            { openDeviceRoot(); clickText("Download") },
         )
+        val seen = StringBuilder()
         for ((i, attempt) in tries.withIndex()) {
-            attempt()
+            safely { attempt() }
             device.waitForIdle()
-            var item = device.wait(Until.findObject(By.text(name)), 5_000)
-            if (item == null) {
-                device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 1f)
-                item = device.wait(Until.findObject(By.text(name)), 2_000)
+            Thread.sleep(1_000)
+            for (scroll in 0..2) {
+                val picked = safely {
+                    val item = device.wait(Until.findObject(By.text(name)), if (scroll == 0) 4_000 else 1_500)
+                    if (item != null) { item.click(); true } else false
+                } == true
+                if (picked && device.wait(Until.gone(By.pkg(docs)), 8_000)) return
+                safely { device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 1f) }
             }
-            if (item != null) {
-                item.click()
-                if (device.wait(Until.gone(By.pkg(Pattern.compile(".*documentsui.*"))), 8_000)) return
-            }
+            seen.append("try $i: ${T.texts()}\n")
             T.shot("t02_picker_try_$i")
         }
-        fail("couldn't find $name in the file picker")
+        fail("couldn't find $name in the file picker. Seen:\n$seen")
+    }
+
+    private fun <R> safely(block: () -> R): R? = try {
+        block()
+    } catch (e: StaleObjectException) {
+        device.waitForIdle(); null
+    }
+
+    private fun clickText(text: String) {
+        repeat(3) {
+            val o = device.wait(Until.findObject(By.text(text)), 4_000) ?: return
+            try { o.click(); device.waitForIdle(); return } catch (_: StaleObjectException) { Thread.sleep(500) }
+        }
     }
 
     private fun openDrawer() {
-        val menu = device.findObject(By.desc(Pattern.compile("(?i)show roots|open navigation drawer|navigate up")))
-        menu?.click()
+        device.findObject(By.desc(Pattern.compile("(?i)show roots|open navigation drawer")))?.click()
         device.waitForIdle()
+        Thread.sleep(800) // drawer animation
     }
 
     private fun openRoot(label: String) {
         openDrawer()
-        device.wait(Until.findObject(By.text(label)), 4_000)?.click()
+        clickText(label)
     }
 
     private fun openDeviceRoot() {
         openDrawer()
         val root: UiObject2? = device.findObject(By.text(Pattern.compile("(?i).*(sdk|android sdk|internal|phone|gphone).*")))
         root?.click()
+        device.waitForIdle()
     }
 
     @Test

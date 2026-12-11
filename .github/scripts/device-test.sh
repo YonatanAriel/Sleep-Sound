@@ -30,7 +30,8 @@ inst() { # class, log, extra args
   adb shell am instrument -w -r "${@:3}" -e class "$1" $RUNNER > "results/$2" 2>&1
   cat "results/$2"
   if grep -q "^OK (" "results/$2"; then return 0; fi
-  err "$1 failed" "$(grep -E 'Error|Exception|expected|FAILURES|at com.yonatanariel' "results/$2" | head -30)"
+  err "$1 failed" "$(grep -E 'Error|Exception|expected|Seen|try [0-9]|FAILURES|at com.yonatanariel' "results/$2" | grep -v '^INSTRUMENTATION_STATUS: stack' | head -40)"
+  err "$1 crash log" "$(adb logcat -d -b crash | tail -40)"
   return 1
 }
 
