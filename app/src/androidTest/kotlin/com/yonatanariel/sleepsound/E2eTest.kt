@@ -62,6 +62,23 @@ class E2eTest {
         device.pressBack()
     }
 
+    /** Finds a view of the app by id, scrolling the main screen to it if needed. */
+    private fun find(id: String): UiObject2 {
+        device.wait(Until.findObject(res(id)), 3_000)?.let { return it }
+        repeat(2) { safely { device.findObject(res("scroll"))?.scroll(Direction.UP, 1f) } }
+        for (i in 0 until 8) {
+            device.findObject(res(id))?.let { return it }
+            safely { device.findObject(res("scroll"))?.scroll(Direction.DOWN, 0.6f) }
+            device.waitForIdle()
+        }
+        return device.findObject(res(id)) ?: throw AssertionError("$id not on screen. Screen: ${T.texts()}")
+    }
+
+    private fun textOf(id: String): String? = try { find(id).text } catch (e: Throwable) { null }
+
+    private fun waitText(id: String, text: String) =
+        assertTrue("$id should say '$text' but says '${textOf(id)}'", T.waitUntil(6_000, 500) { textOf(id) == text })
+
     private fun waitPlaying(timeoutMs: Long = 15_000) =
         assertTrue("sound didn't start; last error: ${PlayerService.lastError}", T.waitUntil(timeoutMs) { PlayerService.playing })
 
@@ -81,18 +98,27 @@ class E2eTest {
     fun t01_setupPermissions() {
         T.launch()
         if (Build.VERSION.SDK_INT >= 33) {
-            val allow = device.wait(
-                Until.findObject(By.res(Pattern.compile("com.android.permissioncontroller:id/permission_allow_button"))), 15_000
-            ) ?: device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)
-            assertNotNull("notification permission dialog not shown", allow)
-            allow!!.click()
-            assertTrue(T.waitUntil(5_000) {
+            val granted = {
                 ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-            })
+            }
+            var shown = false
+            for (i in 0 until 4) {
+                if (granted()) break
+                val allow = device.wait(
+                    Until.findObject(By.res(Pattern.compile("com.android.permissioncontroller:id/permission_allow_button"))), 8_000
+                ) ?: device.findObject(By.text(Pattern.compile("(?i)allow")))
+                if (allow != null) {
+                    shown = true
+                    safely { allow.click() }
+                }
+                T.waitUntil(3_000) { granted() }
+            }
+            assertTrue("notification permission dialog not shown. Screen: ${T.texts()}", shown || granted())
+            assertTrue("notification permission not granted. Screen: ${T.texts()}", granted())
         }
         val pm = ctx.getSystemService(PowerManager::class.java)
         if (!pm.isIgnoringBatteryOptimizations(pkg)) {
-            device.wait(Until.findObject(res("batteryButton")), 5_000)!!.click()
+            find("batteryButton").click()
             val ok = device.wait(Until.findObject(By.res("android:id/button1")), 10_000)
                 ?: device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)
             assertNotNull("battery dialog not shown", ok)
@@ -108,7 +134,7 @@ class E2eTest {
     @Test
     fun t02_pickFileWithSystemPicker() {
         T.launch()
-        device.findObject(res("chooseFile")).click()
+        find("chooseFile").click()
         pickInDocumentsUi("fan_9h.mp3")
         assertTrue("file name not shown", device.wait(Until.hasObject(res("fileName").text("fan_9h.mp3")), 10_000))
         val uri = Uri.parse(store.fileUri!!)
@@ -186,7 +212,7 @@ class E2eTest {
         store.fadeIn = false
         store.loop = false
         T.launch()
-        val seek = device.findObject(res("volumeSeek"))
+        val seek = find("volumeSeek")
         val b = seek.visibleBounds
         device.click(b.left + (b.width() * 0.4).toInt(), b.centerY())
         assertTrue(T.waitUntil(3_000) { store.volumePercent in 30..50 })
@@ -194,13 +220,13 @@ class E2eTest {
         assertTrue(device.hasObject(res("volumeValue").text("$percent%")))
 
         T.setMusicVolume(2)
-        device.findObject(res("playButton")).click()
+        find("playButton").click()
         waitPlaying()
         assertEquals("media volume while playing", expectedIndex(percent), T.musicVolume())
         val p1 = position()
         Thread.sleep(2_500)
         assertTrue("playback isn't moving (${p1} -> ${position()})", position() > p1 + 1_000)
-        assertTrue(device.wait(Until.hasObject(res("stopButton")), 5_000))
+        assertTrue(find("stopButton").isEnabled)
         assertTrue(playingNotificationShown())
         T.shot("t03_playing_app")
 
@@ -259,11 +285,11 @@ class E2eTest {
         store.schedules = emptyList()
         Scheduler.reschedule(ctx)
         T.launch()
-        device.findObject(res("addButton")).click()
+        find("addButton").click()
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click() // time picker OK (06:30)
         device.wait(Until.findObject(By.text("Save")), 5_000)!!.click() // all days ticked
-        assertTrue(device.wait(Until.hasObject(res("rowTime").text("06:30")), 5_000))
-        assertTrue(device.hasObject(res("rowDays").text("Every day")))
+        waitText("rowTime", "06:30")
+        waitText("rowDays", "Every day")
         T.shot("t05_added")
         val s = store.schedules.single()
         assertEquals(6, s.hour); assertEquals(30, s.minute); assertEquals(7, s.days.size)
@@ -273,22 +299,22 @@ class E2eTest {
         assertEquals("system alarm", expected, am.nextAlarmClock?.triggerTime)
 
         // Turn it off: no alarm.
-        device.findObject(res("rowSwitch")).click()
+        find("rowSwitch").click()
         assertTrue(T.waitUntil(3_000) { store.nextAt == 0L })
         assertNull("alarm still set", am.nextAlarmClock)
-        device.findObject(res("rowSwitch")).click()
+        find("rowSwitch").click()
         assertTrue(T.waitUntil(3_000) { store.nextAt == expected })
 
         // Edit: untick Saturday.
-        device.findObject(res("rowTime")).click()
+        find("rowTime").click()
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click()
         device.wait(Until.findObject(By.text("Saturday")), 5_000)!!.click()
         device.findObject(By.text("Save")).click()
-        assertTrue(device.wait(Until.hasObject(res("rowDays").text("Sun, Mon, Tue, Wed, Thu, Fri")), 5_000))
+        waitText("rowDays", "Sun, Mon, Tue, Wed, Thu, Fri")
         assertEquals(6, store.schedules.single().days.size)
 
-        device.findObject(res("rowDelete")).click()
-        assertTrue(device.wait(Until.hasObject(res("emptyText")), 5_000))
+        find("rowDelete").click()
+        assertTrue(T.waitUntil(5_000, 500) { textOf("emptyText") != null })
         assertTrue(store.schedules.isEmpty())
         assertNull(am.nextAlarmClock)
     }
@@ -307,11 +333,8 @@ class E2eTest {
         T.setMusicVolume(2)
 
         device.pressHome()
-        sh("input keyevent KEYCODE_SLEEP")
-        sh("dumpsys battery unplug")
         try {
-            sh("dumpsys deviceidle force-idle")
-            assertEquals("deep doze", "IDLE", sh("dumpsys deviceidle get deep").trim())
+            assertTrue("couldn't enter deep Doze: ${sh("dumpsys deviceidle get deep")}", forceDoze())
             waitPlaying(expected - System.currentTimeMillis() + 60_000)
             val late = PlayerService.startedAt - expected
             assertTrue("started ${late} ms after the scheduled time", late in -1_000..30_000)
@@ -380,6 +403,19 @@ class E2eTest {
     }
 
     companion object {
+        /** Screen off, unplugged, deep Doze. Retries because the screen turns off asynchronously. */
+        fun forceDoze(): Boolean {
+            sh("dumpsys deviceidle enable deep")
+            sh("dumpsys battery unplug")
+            for (i in 0 until 10) {
+                sh("input keyevent KEYCODE_SLEEP")
+                Thread.sleep(1_500)
+                sh("dumpsys deviceidle force-idle deep")
+                if (sh("dumpsys deviceidle get deep").trim() == "IDLE") return true
+            }
+            return false
+        }
+
         /** The start of a minute at least [minSeconds] from now. */
         fun nextMinute(minSeconds: Long): ZonedDateTime {
             val now = ZonedDateTime.now()

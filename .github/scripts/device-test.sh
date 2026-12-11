@@ -90,6 +90,18 @@ wait_fire() {
   return 1
 }
 
+doze() {
+  adb shell dumpsys deviceidle enable deep > /dev/null
+  adb shell dumpsys battery unplug
+  for _ in $(seq 1 10); do
+    adb shell input keyevent KEYCODE_SLEEP
+    sleep 2
+    adb shell dumpsys deviceidle force-idle deep > /dev/null
+    [ "$(adb shell dumpsys deviceidle get deep | tr -d '\r')" = "IDLE" ] && { note "deep Doze: IDLE"; return 0; }
+  done
+  err "couldn't enter deep Doze" "$(adb shell dumpsys deviceidle get deep)"
+}
+
 note "API $API: install"
 # Install without -g so the app's own permission request is tested.
 adb uninstall $PKG > /dev/null 2>&1
@@ -114,11 +126,7 @@ if [ $STATUS -eq 0 ]; then
     sleep 2
     note "process after kill: '$(adb shell pidof $PKG | tr -d '\r')'"
     adb shell am set-standby-bucket $PKG rare
-    adb shell dumpsys battery unplug
-    adb shell input keyevent KEYCODE_SLEEP
-    sleep 2
-    adb shell dumpsys deviceidle force-idle
-    note "doze: $(adb shell dumpsys deviceidle get deep | tr -d '\r')"
+    doze
     wait_fire killed && tap_stop killed
     adb shell dumpsys deviceidle unforce
     adb shell dumpsys battery reset
