@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- moon -->
+    <path android:fillColor="#FFF2C46D"
+        android:pathData="M56,30c-10,2.4 -17,11.4 -17,21.8c0,12.4 10,22.4 22.4,22.4c5.6,0 10.7,-2 14.6,-5.4C72.6,76 64.6,80 55.6,80C41.4,80 30,68.6 30,54.4C30,41.2 39.9,30.4 52.6,29C53.8,28.9 57.2,29.7 56,30z" />
+    <!-- sound waves -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFECEFF7" android:strokeWidth="3.2" android:strokeLineCap="round"
+        android:pathData="M66,44c3,2.6 3,7.4 0,10M72,39c6,5.2 6,14.8 0,20" />
+</vector>

@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:background="@color/bg">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:paddingTop="20dp"
+        android:paddingBottom="32dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_name"
+            android:textColor="@color/text"
+            android:textSize="30sp"
+            android:fontFamily="sans-serif-light" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Your sound, on a schedule, so the morning stays quiet."
+            style="@style/Hint" />
+
+        <!-- Status -->
+        <LinearLayout android:id="@+id/statusCard" style="@style/Card">
+            <TextView android:id="@+id/statusLabel" style="@style/CardTitle" android:text="Next" />
+            <TextView
+                android:id="@+id/statusTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="@color/text"
+                android:textSize="34sp"
+                android:fontFamily="sans-serif-light" />
+            <TextView
+                android:id="@+id/statusSub"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                style="@style/Hint" />
+            <Button
+                android:id="@+id/stopButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Stop"
+                android:background="@drawable/btn_stop"
+                style="@style/BtnFilled" />
+            <Button
+                android:id="@+id/playButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="Play now"
+                style="@style/BtnFilled" />
+        </LinearLayout>
+
+        <!-- Setup -->
+        <LinearLayout android:id="@+id/setupCard" style="@style/Card" android:background="@drawable/card_warn">
+            <TextView style="@style/CardTitle" android:text="Finish setup" />
+            <LinearLayout android:id="@+id/notifRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Allow notifications, so you can stop the sound with one tap." style="@style/Body" />
+                <Button android:id="@+id/notifButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Allow" style="@style/Btn" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/alarmRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Allow alarms, so it starts on the minute." style="@style/Body" />
+                <Button android:id="@+id/alarmButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Allow" style="@style/Btn" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/batteryRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Let it run in the background, so battery saving can't block it." style="@style/Body" />
+                <Button android:id="@+id/batteryButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Allow" style="@style/Btn" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Sound -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="Sound" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:id="@+id/fileName" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:ellipsize="middle" android:singleLine="true"
+                    android:text="No file chosen" style="@style/Body" />
+                <Button android:id="@+id/chooseFile" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Choose file" style="@style/Btn" />
+            </LinearLayout>
+            <TextView android:id="@+id/fileInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:visibility="gone" style="@style/Hint" />
+        </LinearLayout>
+
+        <!-- Volume -->
+        <LinearLayout style="@style/Card">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <TextView style="@style/CardTitle" android:layout_width="0dp" android:layout_weight="1" android:text="Volume" />
+                <TextView android:id="@+id/volumeValue" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textColor="@color/accent" android:textSize="15sp" android:fontFamily="sans-serif-medium" />
+            </LinearLayout>
+            <SeekBar android:id="@+id/volumeSeek" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:max="100" android:minHeight="40dp" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp"
+                android:text="Sets your phone's media volume while the sound plays, then puts it back." style="@style/Hint" />
+        </LinearLayout>
+
+        <!-- Options -->
+        <LinearLayout style="@style/Card">
+            <TextView style="@style/CardTitle" android:text="Options" />
+            <Switch android:id="@+id/fadeSwitch" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:minHeight="44dp" android:text="Fade in gently (15 seconds)" style="@style/Body" />
+            <Switch android:id="@+id/loopSwitch" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="44dp" android:text="Repeat the file when it ends" style="@style/Body" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:minHeight="44dp" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Stop after" style="@style/Body" />
+                <Spinner android:id="@+id/stopSpinner" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Schedules -->
+        <LinearLayout style="@style/Card">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView style="@style/CardTitle" android:layout_width="0dp" android:layout_weight="1" android:text="Schedules" />
+                <Button android:id="@+id/addButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="+ Add" style="@style/Btn" />
+            </LinearLayout>
+            <TextView android:id="@+id/emptyText" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp" android:text="No schedules yet. Add one, for example 06:30 every day."
+                style="@style/Hint" />
+            <LinearLayout android:id="@+id/scheduleList" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>
