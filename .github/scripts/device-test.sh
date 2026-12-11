@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Runs on the emulator host. Installs the APKs, runs the UI tests, then checks the two cases a
+# test inside the app can't: the app process killed overnight, and a phone reboot.
+set -u
+PKG=com.yonatanariel.sleepsound
+RUNNER=$PKG.test/androidx.test.runner.AndroidJUnitRunner
+API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+mkdir -p results
+STATUS=0
+
+note() { echo "== $*"; }
+err() {
+  local msg
+  msg=$(printf '%s' "$2" | head -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+  echo "::error title=API $API: $1::$msg"
+  STATUS=1
+}
+now() { adb shell date +%s | tr -d '\r'; }
+uid() { adb shell dumpsys package $PKG | grep -m1 -o 'userId=[0-9]*' | cut -d= -f2; }
+playing() {
+  # Our MediaPlayer is in the audio service's list of started players.
+  adb shell dumpsys audio | grep -E "u/pid:$APP_UID/" | grep -q "state:started"
+}
+service_up() { adb shell dumpsys activity services $PKG | grep -q "PlayerService"; }
+music_volume() {
+  adb shell dumpsys audio | awk '/- STREAM_MUSIC:/{f=1} f&&/Current:/{print; exit}' | tr -d '\r'
+}
+
+inst() { # class, log, extra args
+  adb shell am instrument -w -r "${@:3}" -e class "$1" $RUNNER > "results/$2" 2>&1
+  cat "results/$2"
+  if grep -q "^OK (" "results/$2"; then return 0; fi
+  err "$1 failed" "$(grep -E 'Error|Exception|expected|FAILURES|at com.yonatanariel' "results/$2" | head -30)"
+  return 1
+}
+
+tap_stop() {
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
+  sleep 1
+  adb shell cmd statusbar expand-notifications
+  sleep 3
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null
+  adb pull /sdcard/ui.xml "results/ui-$1.xml" > /dev/null
+  # Prefer the Stop button; fall back to the notification itself (also stops it).
+  local bounds
+  bounds=$(grep -o -i 'text="stop"[^>]*bounds="[^"]*"' "results/ui-$1.xml" | grep -o 'bounds="[^"]*"' | head -1)
+  [ -z "$bounds" ] && bounds=$(grep -o 'text="Sleep sound is playing"[^>]*bounds="[^"]*"' "results/ui-$1.xml" | grep -o 'bounds="[^"]*"' | head -1)
+  if [ -z "$bounds" ]; then err "$1: notification not found" "$(grep -o 'text="[^"]*"' "results/ui-$1.xml" | head -40)"; return 1; fi
+  read -r x1 y1 x2 y2 < <(echo "$bounds" | grep -o '[0-9]*' | tr '\n' ' ')
+  adb shell input tap $(( (x1 + x2) / 2 )) $(( (y1 + y2) / 2 ))
+  for _ in $(seq 1 20); do
+    if ! playing && ! service_up; then note "$1: stopped with one tap"; return 0; fi
+    sleep 1
+  done
+  err "$1: tap didn't stop the sound" "$(adb shell dumpsys activity services $PKG | head -20)"
+  return 1
+}
+
+# Arms a schedule N minutes ahead, then leaves the app the way a phone does overnight.
+arm() {
+  inst "$PKG.ArmTest" "arm-$1.log" -e minutes "$2" || return 1
+  read -r AT EXPECTED BASE < <(adb shell cat /sdcard/Android/data/$PKG/files/armed.txt | tr -d '\r')
+  # am instrument force-stops the app, which clears alarms; opening the app sets them again.
+  adb shell am start -W -n $PKG/.MainActivity > /dev/null
+  sleep 3
+  adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  adb shell dumpsys alarm | grep -B2 -A8 "$PKG" | head -30 > "results/alarm-$1.txt"
+  if ! grep -q "$PKG" "results/alarm-$1.txt"; then err "$1: no alarm set" "$(cat "results/alarm-$1.txt")"; return 1; fi
+  note "$1: armed for $AT (expect volume index $EXPECTED)"
+}
+
+wait_fire() {
+  local deadline=$(( AT / 1000 + 90 )) t
+  while [ "$(now)" -lt "$deadline" ]; do
+    if playing; then
+      t=$(now)
+      note "$1: playing at $t, scheduled $(( AT / 1000 )) (late by $(( t - AT / 1000 )) s)"
+      if [ $(( t - AT / 1000 )) -gt 45 ]; then err "$1: started late" "late by $(( t - AT / 1000 )) s"; fi
+      local vol; vol=$(music_volume)
+      note "$1: media volume: $vol"
+      if ! echo "$vol" | grep -qE "\): $EXPECTED(,|$)"; then err "$1: wrong volume" "expected index $EXPECTED, got: $vol"; fi
+      return 0
+    fi
+    sleep 3
+  done
+  err "$1: sound never started" "$(adb logcat -d -s SleepAlarm SleepPlayer SleepScheduler ActivityManager:W | tail -40)"
+  return 1
+}
+
+note "API $API: install"
+# Install without -g so the app's own permission request is tested.
+adb uninstall $PKG > /dev/null 2>&1
+adb install apk/sleep-sound.apk
+adb install -r apk/tests.apk
+APP_UID=$(uid)
+note "app uid $APP_UID"
+
+adb push fan_9h.mp3 /sdcard/Download/fan_9h.mp3
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/fan_9h.mp3 > /dev/null
+adb shell content call --uri content://media --method scan_volume --arg external_primary > /dev/null 2>&1 || true
+sleep 5
+adb logcat -c
+
+note "UI and in-app tests"
+inst "$PKG.E2eTest" e2e.log
+
+if [ $STATUS -eq 0 ]; then
+  note "Scenario: app killed, screen off, deep Doze, rare standby bucket"
+  if arm killed 2; then
+    adb shell am kill $PKG
+    sleep 2
+    note "process after kill: '$(adb shell pidof $PKG | tr -d '\r')'"
+    adb shell am set-standby-bucket $PKG rare
+    adb shell dumpsys battery unplug
+    adb shell input keyevent KEYCODE_SLEEP
+    sleep 2
+    adb shell dumpsys deviceidle force-idle
+    note "doze: $(adb shell dumpsys deviceidle get deep | tr -d '\r')"
+    wait_fire killed && tap_stop killed
+    adb shell dumpsys deviceidle unforce
+    adb shell dumpsys battery reset
+    adb shell am set-standby-bucket $PKG active
+  fi
+fi
+
+if [ $STATUS -eq 0 ]; then
+  note "Scenario: phone reboots before the alarm"
+  if arm reboot 4; then
+    adb reboot
+    adb wait-for-device
+    for _ in $(seq 1 180); do
+      [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+      sleep 2
+    done
+    note "booted at $(now), alarm due $(( AT / 1000 ))"
+    sleep 15
+    adb shell input keyevent 82
+    adb shell wm dismiss-keyguard
+    adb shell dumpsys alarm | grep -B2 -A8 "$PKG" | head -30 > results/alarm-after-reboot.txt
+    if grep -q "$PKG" results/alarm-after-reboot.txt; then note "alarm is back after reboot"; else err "reboot: alarm lost" "$(adb logcat -d -s SleepAlarm SleepScheduler | tail -20)"; fi
+    adb shell input keyevent KEYCODE_SLEEP
+    if [ "$(now)" -ge $(( AT / 1000 - 5 )) ]; then
+      err "reboot: took too long" "boot finished after the alarm time; rerun"
+    else
+      wait_fire reboot && tap_stop reboot
+    fi
+  fi
+fi
+
+adb logcat -d -s SleepAlarm SleepPlayer SleepScheduler AndroidRuntime > results/logcat.txt || true
+adb pull /sdcard/Android/data/$PKG/files/shots results/shots > /dev/null 2>&1 || true
+if [ $STATUS -eq 0 ]; then
+  echo "::notice title=API $API passed::$(grep '^OK (' results/e2e.log) + killed-app and reboot scenarios"
+fi
+exit $STATUS
