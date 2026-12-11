@@ -181,7 +181,12 @@ if true; then
     sleep 15
     adb shell input keyevent 82
     adb shell wm dismiss-keyguard
-    adb shell dumpsys alarm | grep -B2 -A8 "$PKG" | head -30 > results/alarm-after-reboot.txt
+    # The app re-arms on BOOT_COMPLETED, which a slow emulator can deliver a minute after boot.
+    for _ in $(seq 1 30); do
+      adb shell dumpsys alarm | grep -B2 -A8 "$PKG" | head -30 > results/alarm-after-reboot.txt
+      grep -q "$PKG" results/alarm-after-reboot.txt && break
+      sleep 3
+    done
     if grep -q "$PKG" results/alarm-after-reboot.txt; then note "alarm is back after reboot"; else err "reboot: alarm lost" "$(adb logcat -d -s SleepAlarm SleepScheduler | tail -20)"; fi
     adb shell input keyevent KEYCODE_SLEEP
     if [ "$(now)" -ge $(( AT / 1000 - 5 )) ]; then
