@@ -71,7 +71,8 @@ tap_stop() {
 # Arms a schedule N minutes ahead, then leaves the app the way a phone does overnight.
 arm() {
   inst "$PKG.ArmTest" "arm-$1.log" -e minutes "$2" || return 1
-  read -r AT EXPECTED BASE < <(adb shell cat /sdcard/Android/data/$PKG/files/armed.txt | tr -d '\r')
+  read -r AT EXPECTED BASE < <(grep -m1 -o 'INSTRUMENTATION_STATUS: armed=.*' "results/arm-$1.log" | cut -d= -f2 | tr -d '\r')
+  if [ -z "${AT:-}" ]; then err "$1: arming didn't report a time" "$(tail -20 "results/arm-$1.log")"; return 1; fi
   # am instrument force-stops the app, which clears alarms; opening the app sets them again.
   adb shell am start -W -n $PKG/.MainActivity > /dev/null
   sleep 3
@@ -147,7 +148,7 @@ adb shell device_config put device_idle min_time_to_alarm 10000 > /dev/null 2>&1
 
 note "UI and in-app tests"
 inst "$PKG.E2eTest" e2e.log
-adb shell cat /sdcard/Android/data/$PKG/files/notes.txt 2>/dev/null | tr -d '\r' | while read -r line; do
+grep -o 'INSTRUMENTATION_STATUS: note=.*' results/e2e.log | cut -d= -f2- | tr -d '\r' | while read -r line; do
   [ -n "$line" ] && notice "$line"
 done
 
@@ -171,7 +172,7 @@ if true; then
   note "Scenario: phone reboots before the alarm"
   if arm reboot 4; then
     adb reboot
-    adb wait-for-device
+    timeout 300 adb wait-for-device || err "reboot: device didn't come back" "waited 5 minutes"
     for _ in $(seq 1 180); do
       [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
       sleep 2

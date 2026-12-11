@@ -34,6 +34,7 @@ class ArmTest {
         Scheduler.reschedule(ctx)
         T.setMusicVolume(2)
         val expected = Volume.toIndex(60, T.minVol(), T.maxVol())
-        File(ctx.getExternalFilesDir(null), "armed.txt").writeText("${store.nextAt} $expected 2\n")
+        // The host script reads this from the instrumentation output (it can't read app files on Android 11).
+        T.report("armed", "${store.nextAt} $expected 2")
     }
 }

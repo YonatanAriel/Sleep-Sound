@@ -35,12 +35,13 @@ object T {
         }
     }
 
-    /** A line for the CI summary (the host script turns these into notices). */
-    fun note(msg: String) {
-        try {
-            File(ctx.getExternalFilesDir(null), "notes.txt").appendText(msg.replace('\n', ' ') + "\n")
-        } catch (_: Exception) {}
+    /** A value for the host script, printed as "INSTRUMENTATION_STATUS: key=value". */
+    fun report(key: String, value: String) {
+        inst.sendStatus(2, android.os.Bundle().apply { putString(key, value.replace('\n', ' ')) })
     }
+
+    /** A line for the CI summary (the host script turns these into notices). */
+    fun note(msg: String) = report("note", msg)
 
     fun launch() {
         device.wakeUp()
