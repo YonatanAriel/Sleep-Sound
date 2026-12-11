@@ -1,0 +1,376 @@
+package com.yonatanariel.sleepsound
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
+import androidx.test.uiautomator.UiObject2
+import androidx.test.uiautomator.Until
+import com.yonatanariel.sleepsound.T.ctx
+import com.yonatanariel.sleepsound.T.device
+import com.yonatanariel.sleepsound.T.pkg
+import com.yonatanariel.sleepsound.T.sh
+import com.yonatanariel.sleepsound.core.Labels
+import com.yonatanariel.sleepsound.core.Schedule
+import com.yonatanariel.sleepsound.core.Timing
+import com.yonatanariel.sleepsound.core.Volume
+import java.time.Duration
+import java.time.ZonedDateTime
+import java.util.regex.Pattern
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.FixMethodOrder
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+
+/**
+ * End-to-end tests on a real emulator. They run in order and share state: t02 picks the file the
+ * later tests play. The host script pushes Download/fan_9h.mp3 (a 9-hour MP3) first.
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class E2eTest {
+    private val store = Store(ctx)
+    private val res = { id: String -> By.res(pkg, id) }
+
+    @get:Rule
+    val watcher = object : TestWatcher() {
+        override fun failed(e: Throwable?, d: Description) { T.shot("FAIL_${d.methodName}") }
+    }
+
+    @After
+    fun cleanup() {
+        PlayerService.stopAfterOverrideMs = null
+        if (PlayerService.instance != null) T.main { PlayerService.stop(ctx) }
+        T.waitUntil(5_000) { PlayerService.instance == null }
+        device.pressBack()
+    }
+
+    private fun waitPlaying(timeoutMs: Long = 15_000) =
+        assertTrue("sound didn't start; last error: ${PlayerService.lastError}", T.waitUntil(timeoutMs) { PlayerService.playing })
+
+    private fun waitStopped(timeoutMs: Long = 10_000) =
+        assertTrue("sound didn't stop", T.waitUntil(timeoutMs) { !PlayerService.playing && PlayerService.instance == null })
+
+    private fun playingNotificationShown(): Boolean =
+        ctx.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == PlayerService.NOTIF_PLAYING }
+
+    private fun expectedIndex(percent: Int) = Volume.toIndex(percent, T.minVol(), T.maxVol())
+
+    private fun position(): Int = T.main { PlayerService.instance?.playerForTest()?.currentPosition ?: -1 }
+    private fun duration(): Int = T.main { PlayerService.instance?.playerForTest()?.duration ?: -1 }
+    private fun seek(ms: Int) = T.main { PlayerService.instance?.playerForTest()?.seekTo(ms) }
+
+    @Test
+    fun t01_setupPermissions() {
+        T.launch()
+        if (Build.VERSION.SDK_INT >= 33) {
+            val allow = device.wait(
+                Until.findObject(By.res(Pattern.compile("com.android.permissioncontroller:id/permission_allow_button"))), 15_000
+            ) ?: device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)
+            assertNotNull("notification permission dialog not shown", allow)
+            allow!!.click()
+            assertTrue(T.waitUntil(5_000) {
+                ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            })
+        }
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        if (!pm.isIgnoringBatteryOptimizations(pkg)) {
+            device.wait(Until.findObject(res("batteryButton")), 5_000)!!.click()
+            val ok = device.wait(Until.findObject(By.res("android:id/button1")), 10_000)
+                ?: device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)
+            assertNotNull("battery dialog not shown", ok)
+            ok!!.click()
+            assertTrue("battery optimization still on", T.waitUntil(5_000) { pm.isIgnoringBatteryOptimizations(pkg) })
+        }
+        assertTrue("exact alarms not allowed", Scheduler.canExact(ctx))
+        T.launch()
+        assertTrue("setup card still shown", device.wait(Until.gone(res("setupCard")), 5_000))
+        T.shot("t01_setup_done")
+    }
+
+    @Test
+    fun t02_pickFileWithSystemPicker() {
+        T.launch()
+        device.findObject(res("chooseFile")).click()
+        pickInDocumentsUi("fan_9h.mp3")
+        assertTrue("file name not shown", device.wait(Until.hasObject(res("fileName").text("fan_9h.mp3")), 10_000))
+        val uri = Uri.parse(store.fileUri!!)
+        assertTrue(
+            "permission not persisted",
+            ctx.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission },
+        )
+        val size = ctx.contentResolver.openFileDescriptor(uri, "r")!!.use { it.statSize }
+        assertTrue("file looks too small: $size", size > 30_000_000)
+        T.shot("t02_file_chosen")
+    }
+
+    private fun pickInDocumentsUi(name: String) {
+        assertTrue(
+            "file picker didn't open",
+            device.wait(Until.hasObject(By.pkg(Pattern.compile(".*documentsui.*"))), 15_000),
+        )
+        device.waitForIdle()
+        val tries = listOf<() -> Unit>(
+            {},
+            { openRoot("Downloads") },
+            { openRoot("Audio") },
+            { openDeviceRoot(); device.wait(Until.findObject(By.text("Download")), 5_000)?.click() },
+        )
+        for ((i, attempt) in tries.withIndex()) {
+            attempt()
+            device.waitForIdle()
+            var item = device.wait(Until.findObject(By.text(name)), 5_000)
+            if (item == null) {
+                device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 1f)
+                item = device.wait(Until.findObject(By.text(name)), 2_000)
+            }
+            if (item != null) {
+                item.click()
+                if (device.wait(Until.gone(By.pkg(Pattern.compile(".*documentsui.*"))), 8_000)) return
+            }
+            T.shot("t02_picker_try_$i")
+        }
+        fail("couldn't find $name in the file picker")
+    }
+
+    private fun openDrawer() {
+        val menu = device.findObject(By.desc(Pattern.compile("(?i)show roots|open navigation drawer|navigate up")))
+        menu?.click()
+        device.waitForIdle()
+    }
+
+    private fun openRoot(label: String) {
+        openDrawer()
+        device.wait(Until.findObject(By.text(label)), 4_000)?.click()
+    }
+
+    private fun openDeviceRoot() {
+        openDrawer()
+        val root: UiObject2? = device.findObject(By.text(Pattern.compile("(?i).*(sdk|android sdk|internal|phone|gphone).*")))
+        root?.click()
+    }
+
+    @Test
+    fun t03_volumeAndStopFromNotificationButton() {
+        store.fadeIn = false
+        store.loop = false
+        T.launch()
+        val seek = device.findObject(res("volumeSeek"))
+        val b = seek.visibleBounds
+        device.click(b.left + (b.width() * 0.4).toInt(), b.centerY())
+        assertTrue(T.waitUntil(3_000) { store.volumePercent in 30..50 })
+        val percent = store.volumePercent
+        assertTrue(device.hasObject(res("volumeValue").text("$percent%")))
+
+        T.setMusicVolume(2)
+        device.findObject(res("playButton")).click()
+        waitPlaying()
+        assertEquals("media volume while playing", expectedIndex(percent), T.musicVolume())
+        val p1 = position()
+        Thread.sleep(2_500)
+        assertTrue("playback isn't moving (${p1} -> ${position()})", position() > p1 + 1_000)
+        assertTrue(device.wait(Until.hasObject(res("stopButton")), 5_000))
+        assertTrue(playingNotificationShown())
+        T.shot("t03_playing_app")
+
+        device.openNotification()
+        assertTrue(device.wait(Until.hasObject(By.text("Sleep sound is playing")), 10_000))
+        var stop = device.findObject(By.text(Pattern.compile("(?i)stop")))
+        if (stop == null) {
+            device.findObject(By.res("android:id/expand_button"))?.click()
+            stop = device.wait(Until.findObject(By.text(Pattern.compile("(?i)stop"))), 5_000)
+        }
+        T.shot("t03_shade")
+        assertNotNull("no Stop button on the notification", stop)
+        stop!!.click()
+        waitStopped()
+        assertFalse("notification still shown", T.waitUntil(3_000) { !playingNotificationShown() }.not())
+        assertEquals("volume not put back", 2, T.musicVolume())
+        device.pressBack()
+    }
+
+    @Test
+    fun t04_longFileEndsLoopsAndStopsAfter() {
+        store.fadeIn = false
+        store.loop = false
+        T.launch()
+        T.main { PlayerService.start(ctx) }
+        waitPlaying()
+        val d = duration()
+        assertTrue("duration should be about 9 hours, was $d ms", d in 32_300_000..32_500_000)
+        // Jump to the last seconds: it should end on its own and clean up.
+        seek(d - 4_000)
+        waitStopped(20_000)
+        assertFalse(playingNotificationShown())
+
+        store.loop = true
+        T.main { PlayerService.start(ctx) }
+        waitPlaying()
+        seek(duration() - 3_000)
+        Thread.sleep(8_000)
+        assertTrue("stopped instead of repeating", PlayerService.playing)
+        val pos = position()
+        assertTrue("didn't wrap to the start, at $pos", pos in 0..15_000)
+        T.main { PlayerService.stop(ctx) }
+        waitStopped()
+
+        store.loop = false
+        PlayerService.stopAfterOverrideMs = 25_000
+        T.main { PlayerService.start(ctx) }
+        waitPlaying()
+        Thread.sleep(8_000)
+        assertTrue("stopped too early", PlayerService.playing)
+        waitStopped(40_000)
+    }
+
+    @Test
+    fun t05_addEditToggleDeleteScheduleInTheApp() {
+        store.schedules = emptyList()
+        Scheduler.reschedule(ctx)
+        T.launch()
+        device.findObject(res("addButton")).click()
+        device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click() // time picker OK (06:30)
+        device.wait(Until.findObject(By.text("Save")), 5_000)!!.click() // all days ticked
+        assertTrue(device.wait(Until.hasObject(res("rowTime").text("06:30")), 5_000))
+        assertTrue(device.hasObject(res("rowDays").text("Every day")))
+        T.shot("t05_added")
+        val s = store.schedules.single()
+        assertEquals(6, s.hour); assertEquals(30, s.minute); assertEquals(7, s.days.size)
+        val expected = Timing.nextTrigger(s, ZonedDateTime.now())!!.toInstant().toEpochMilli()
+        assertEquals(expected, store.nextAt)
+        val am = ctx.getSystemService(AlarmManager::class.java)
+        assertEquals("system alarm", expected, am.nextAlarmClock?.triggerTime)
+
+        // Turn it off: no alarm.
+        device.findObject(res("rowSwitch")).click()
+        assertTrue(T.waitUntil(3_000) { store.nextAt == 0L })
+        assertNull("alarm still set", am.nextAlarmClock)
+        device.findObject(res("rowSwitch")).click()
+        assertTrue(T.waitUntil(3_000) { store.nextAt == expected })
+
+        // Edit: untick Saturday.
+        device.findObject(res("rowTime")).click()
+        device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click()
+        device.wait(Until.findObject(By.text("Saturday")), 5_000)!!.click()
+        device.findObject(By.text("Save")).click()
+        assertTrue(device.wait(Until.hasObject(res("rowDays").text("Sun, Mon, Tue, Wed, Thu, Fri")), 5_000))
+        assertEquals(6, store.schedules.single().days.size)
+
+        device.findObject(res("rowDelete")).click()
+        assertTrue(device.wait(Until.hasObject(res("emptyText")), 5_000))
+        assertTrue(store.schedules.isEmpty())
+        assertNull(am.nextAlarmClock)
+    }
+
+    /** The real use: screen off, phone in deep Doze, the alarm fires and the sound starts. */
+    @Test
+    fun t06_firesOnTimeInDozeThenTapNotificationToStop() {
+        store.fadeIn = true
+        store.loop = false
+        store.volumePercent = 50
+        val at = nextMinute(70)
+        store.schedules = listOf(Schedule(1, at.hour, at.minute, Labels.WEEK.toSet()))
+        Scheduler.reschedule(ctx)
+        val expected = at.toInstant().toEpochMilli()
+        assertEquals(expected, store.nextAt)
+        T.setMusicVolume(2)
+
+        device.pressHome()
+        sh("input keyevent KEYCODE_SLEEP")
+        sh("dumpsys battery unplug")
+        try {
+            sh("dumpsys deviceidle force-idle")
+            assertEquals("deep doze", "IDLE", sh("dumpsys deviceidle get deep").trim())
+            waitPlaying(expected - System.currentTimeMillis() + 60_000)
+            val late = PlayerService.startedAt - expected
+            assertTrue("started ${late} ms after the scheduled time", late in -1_000..30_000)
+            assertEquals(expectedIndex(50), T.musicVolume())
+            assertEquals("next alarm should be tomorrow", expected + 86_400_000L, store.nextAt)
+        } finally {
+            sh("dumpsys deviceidle unforce")
+            sh("dumpsys battery reset")
+        }
+        device.wakeUp()
+        sh("wm dismiss-keyguard")
+        device.openNotification()
+        val n = device.wait(Until.findObject(By.text("Sleep sound is playing")), 10_000)
+        T.shot("t06_shade")
+        assertNotNull("notification not shown", n)
+        n!!.click() // one tap on the notification itself
+        waitStopped()
+        assertEquals("volume not put back", 2, T.musicVolume())
+        store.schedules = emptyList()
+        Scheduler.reschedule(ctx)
+    }
+
+    @Test
+    fun t07_oneTimeScheduleTurnsItselfOff() {
+        store.fadeIn = false
+        val at = nextMinute(65)
+        store.schedules = listOf(Schedule(5, at.hour, at.minute, emptySet()))
+        Scheduler.reschedule(ctx)
+        assertEquals(at.toInstant().toEpochMilli(), store.nextAt)
+        waitPlaying(at.toInstant().toEpochMilli() - System.currentTimeMillis() + 60_000)
+        assertFalse("one-time schedule still on", store.schedules.single().enabled)
+        assertEquals(0L, store.nextAt)
+        T.main { PlayerService.stop(ctx) }
+        waitStopped()
+        store.schedules = emptyList()
+        Scheduler.reschedule(ctx)
+    }
+
+    @Test
+    fun t08_missingFileShowsAProblemInsteadOfCrashing() {
+        val good = store.fileUri
+        store.fileUri = "content://com.android.externalstorage.documents/document/primary%3ADownload%2Fmissing.mp3"
+        try {
+            T.main { PlayerService.start(ctx) }
+            assertTrue(T.waitUntil(10_000) { PlayerService.lastError != null && PlayerService.instance == null })
+            assertTrue(
+                "problem notification not shown",
+                ctx.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == PlayerService.NOTIF_PROBLEM },
+            )
+            assertFalse(PlayerService.playing)
+        } finally {
+            store.fileUri = good
+            PlayerService.lastError = null
+            ctx.getSystemService(NotificationManager::class.java).cancel(PlayerService.NOTIF_PROBLEM)
+        }
+    }
+
+    @Test
+    fun t09_storeRoundTrip() {
+        val list = listOf(
+            Schedule(1, 6, 30, Labels.WEEK.toSet()),
+            Schedule(2, 23, 5, emptySet(), enabled = false),
+        )
+        assertEquals(list, Store.decode(Store.encode(list)))
+        assertTrue(Store.decode("not json").isEmpty())
+    }
+
+    companion object {
+        /** The start of a minute at least [minSeconds] from now. */
+        fun nextMinute(minSeconds: Long): ZonedDateTime {
+            val now = ZonedDateTime.now()
+            var t = now.withSecond(0).withNano(0).plusMinutes(1)
+            while (Duration.between(now, t).seconds < minSeconds) t = t.plusMinutes(1)
+            return t
+        }
+    }
+}
