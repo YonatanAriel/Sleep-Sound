@@ -77,6 +77,15 @@ class E2eTest {
         return device.findObject(res(id)) ?: throw AssertionError("$id not on screen. Screen: ${T.texts()}")
     }
 
+    /** Clicks a view by id; the list is rebuilt after each change, so retry a stale view. */
+    private fun tap(id: String) {
+        for (i in 0 until 4) {
+            device.waitForIdle()
+            try { find(id).click(); return } catch (e: StaleObjectException) { Thread.sleep(500) }
+        }
+        find(id).click()
+    }
+
     private fun textOf(id: String): String? = try { find(id).text } catch (e: Throwable) { null }
 
     private fun waitText(id: String, text: String) =
@@ -121,7 +130,7 @@ class E2eTest {
         }
         val pm = ctx.getSystemService(PowerManager::class.java)
         if (!pm.isIgnoringBatteryOptimizations(pkg)) {
-            find("batteryButton").click()
+            tap("batteryButton")
             val ok = device.wait(Until.findObject(By.res("android:id/button1")), 10_000)
                 ?: device.wait(Until.findObject(By.text(Pattern.compile("(?i)allow"))), 3_000)
             assertNotNull("battery dialog not shown", ok)
@@ -137,7 +146,7 @@ class E2eTest {
     @Test
     fun t02_pickFileWithSystemPicker() {
         T.launch()
-        find("chooseFile").click()
+        tap("chooseFile")
         pickInDocumentsUi("fan_9h.mp3")
         assertTrue("file name not shown", device.wait(Until.hasObject(res("fileName").text("fan_9h.mp3")), 10_000))
         val uri = Uri.parse(store.fileUri!!)
@@ -223,7 +232,7 @@ class E2eTest {
         assertTrue(device.hasObject(res("volumeValue").text("$percent%")))
 
         T.setMusicVolume(2)
-        find("playButton").click()
+        tap("playButton")
         waitPlaying()
         assertEquals("media volume while playing", expectedIndex(percent), T.musicVolume())
         val p1 = position()
@@ -288,7 +297,7 @@ class E2eTest {
         store.workflows = emptyList()
         Scheduler.reschedule(ctx)
         T.launch()
-        find("addButton").click()
+        tap("addButton")
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click() // time picker OK (06:30)
         device.wait(Until.findObject(By.text(Pattern.compile("(?i)save"))), 5_000)!!.click() // all days ticked
         waitText("rowTime", "06:30")
@@ -304,21 +313,21 @@ class E2eTest {
         assertEquals("system alarm", expected, am.nextAlarmClock?.triggerTime)
 
         // Turn it off: no alarm.
-        find("rowSwitch").click()
+        tap("rowSwitch")
         assertTrue(T.waitUntil(3_000) { store.nextAt == 0L })
         assertNull("alarm still set", am.nextAlarmClock)
-        find("rowSwitch").click()
+        tap("rowSwitch")
         assertTrue(T.waitUntil(3_000) { store.nextAt == expected })
 
         // Edit: untick Saturday.
-        find("rowTime").click()
+        tap("rowTime")
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click()
         device.wait(Until.findObject(By.text("Saturday")), 5_000)!!.click()
         device.findObject(By.text(Pattern.compile("(?i)save"))).click()
         waitText("rowDays", "Sun, Mon, Tue, Wed, Thu, Fri")
         assertEquals(6, (store.workflows.single().trigger as TimeTrigger).days.size)
 
-        find("rowDelete").click()
+        tap("rowDelete")
         assertTrue(T.waitUntil(5_000, 500) { textOf("emptyText") != null })
         assertTrue(store.workflows.isEmpty())
         assertNull(am.nextAlarmClock)

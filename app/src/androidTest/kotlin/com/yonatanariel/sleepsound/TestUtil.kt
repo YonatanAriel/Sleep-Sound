@@ -12,6 +12,8 @@ import java.io.File
 import java.io.FileInputStream
 
 object T {
+    const val PERMISSIONS = "com.google.android.permissioncontroller"
+
     val inst get() = InstrumentationRegistry.getInstrumentation()
     val ctx: Context get() = inst.targetContext
     val device: UiDevice get() = UiDevice.getInstance(inst)
@@ -48,8 +50,10 @@ object T {
             Intent(ctx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        if (!device.wait(Until.hasObject(By.pkg(pkg)), 15_000)) dismissAnr()
-        check(device.wait(Until.hasObject(By.pkg(pkg)), 10_000)) {
+        // The app may open with Android's notification-permission question on top; that counts.
+        val opened = { device.hasObject(By.pkg(pkg)) || device.hasObject(By.pkg(PERMISSIONS)) }
+        if (!waitUntil(15_000, 500, opened)) dismissAnr()
+        check(waitUntil(10_000, 500, opened)) {
             "App didn't open. Top: ${device.currentPackageName}. Screen: ${texts()}. " +
                 sh("dumpsys activity activities").lines().filter { "mResumedActivity" in it || "topResumedActivity" in it || "ResumedActivity" in it }.take(4)
         }
