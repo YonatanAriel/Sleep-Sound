@@ -270,7 +270,6 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
             .setShowWhen(true)
-            .setUsesChronometer(true)
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
     }
