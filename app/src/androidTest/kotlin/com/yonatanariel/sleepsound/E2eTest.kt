@@ -191,16 +191,16 @@ class E2eTest {
 
         device.openNotification()
         assertTrue(device.wait(Until.hasObject(By.text("Sleep sound is playing")), 10_000))
-        var stop = device.findObject(By.text(Pattern.compile("(?i)stop")))
+        var stop = device.findObject(By.pkg("com.android.systemui").text(Pattern.compile("(?i)stop")))
         if (stop == null) {
             device.findObject(By.res("android:id/expand_button"))?.click()
-            stop = device.wait(Until.findObject(By.text(Pattern.compile("(?i)stop"))), 5_000)
+            stop = device.wait(Until.findObject(By.pkg("com.android.systemui").text(Pattern.compile("(?i)stop"))), 5_000)
         }
         T.shot("t03_shade")
         assertNotNull("no Stop button on the notification", stop)
         stop!!.click()
         waitStopped()
-        assertFalse("notification still shown", T.waitUntil(3_000) { !playingNotificationShown() }.not())
+        assertTrue("notification still shown", T.waitUntil(3_000) { !playingNotificationShown() })
         assertEquals("volume not put back", 2, T.musicVolume())
         device.pressBack()
     }
