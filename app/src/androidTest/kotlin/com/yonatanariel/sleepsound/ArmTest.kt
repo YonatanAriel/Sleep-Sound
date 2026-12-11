@@ -4,7 +4,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yonatanariel.sleepsound.T.ctx
 import com.yonatanariel.sleepsound.core.Labels
-import com.yonatanariel.sleepsound.core.Schedule
+import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.Sound
+import com.yonatanariel.sleepsound.core.TimeTrigger
+import com.yonatanariel.sleepsound.core.Workflow
 import com.yonatanariel.sleepsound.core.Volume
 import java.io.File
 import org.junit.Assert.assertNotNull
@@ -27,7 +30,7 @@ class ArmTest {
         store.loop = false
         store.stopAfterMinutes = 0
         store.volumePercent = 60
-        store.schedules = listOf(Schedule(100, at.hour, at.minute, Labels.WEEK.toSet()))
+        store.workflows = listOf(T.sched(100, at.hour, at.minute, Labels.WEEK.toSet()))
         Scheduler.reschedule(ctx)
         T.setMusicVolume(2)
         val expected = Volume.toIndex(60, T.minVol(), T.maxVol())

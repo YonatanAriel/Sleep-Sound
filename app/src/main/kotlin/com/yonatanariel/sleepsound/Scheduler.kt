@@ -11,9 +11,9 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 
-/** Keeps exactly one alarm set: the soonest enabled schedule. */
+/** Keeps exactly one alarm set: the soonest enabled time-based workflow. */
 object Scheduler {
-    const val EXTRA_ID = "schedule_id"
+    const val EXTRA_ID = "workflow_id"
     const val EXTRA_AT = "at"
     private const val TAG = "SleepScheduler"
 
@@ -23,7 +23,7 @@ object Scheduler {
     }
 
     /**
-     * Sets the alarm for the next schedule after [fromMillis]. Pass the time an alarm just fired
+     * Sets the alarm for the next workflow after [fromMillis]. Pass the time an alarm just fired
      * so the same minute is never picked twice.
      */
     fun reschedule(context: Context, fromMillis: Long = System.currentTimeMillis()) {
@@ -31,12 +31,12 @@ object Scheduler {
         val am = context.getSystemService(AlarmManager::class.java)
         val from = ZonedDateTime.ofInstant(Instant.ofEpochMilli(fromMillis), ZoneId.systemDefault())
         val now = ZonedDateTime.now()
-        val next = Timing.nextOf(store.schedules, if (from.isAfter(now)) from else now)
+        val next = Timing.nextOf(store.workflows, if (from.isAfter(now)) from else now)
 
         if (next == null) {
             am.cancel(operation(context, -1, 0))
             store.nextAt = 0
-            Log.i(TAG, "No schedule; alarm cleared")
+            Log.i(TAG, "No timed workflow; alarm cleared")
             return
         }
         val at = next.second.toInstant().toEpochMilli()
@@ -60,7 +60,7 @@ object Scheduler {
         }
         store.nextAt = at
         store.nextExact = exact
-        Log.i(TAG, "Alarm set for $at (schedule ${next.first.id}, exact=$exact)")
+        Log.i(TAG, "Alarm set for $at (workflow ${next.first.id}, exact=$exact)")
     }
 
     private fun operation(context: Context, id: Long, at: Long): PendingIntent =

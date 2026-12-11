@@ -1,12 +1,12 @@
 package com.yonatanariel.sleepsound
 
 import android.content.Context
-import com.yonatanariel.sleepsound.core.Schedule
-import java.time.DayOfWeek
-import org.json.JSONArray
-import org.json.JSONObject
+import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.Sound
+import com.yonatanariel.sleepsound.core.TimeTrigger
+import com.yonatanariel.sleepsound.core.Workflow
 
-/** Settings and schedules, kept in SharedPreferences. */
+/** Settings and workflows, kept in SharedPreferences. */
 class Store(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("sleep_sound", Context.MODE_PRIVATE)
 
@@ -47,51 +47,37 @@ class Store(context: Context) {
         get() = p.getBoolean("next_exact", true)
         set(v) { p.edit().putBoolean("next_exact", v).commit() }
 
-    var schedules: List<Schedule>
-        get() = decode(p.getString("schedules", "[]") ?: "[]")
-        set(v) { p.edit().putString("schedules", encode(v)).commit() }
+    /** The sound settings on the main screen, used by workflows that don't carry their own. */
+    val sharedSound: Sound
+        get() = Sound(fileUri, fileName, volumePercent, fadeIn, loop, stopAfterMinutes)
 
-    fun upsert(s: Schedule) {
-        val list = schedules.toMutableList()
-        val i = list.indexOfFirst { it.id == s.id }
-        if (i >= 0) list[i] = s else list += s
-        schedules = list.sortedWith(compareBy({ it.hour }, { it.minute }))
+    /** The sound a workflow should play: its own settings, or the shared ones. */
+    fun soundFor(workflowId: Long): Sound {
+        val action = workflows.find { it.id == workflowId }?.action
+        return (action as? PlaySound)?.sound ?: sharedSound
+    }
+
+    var workflows: List<Workflow>
+        get() {
+            p.getString("workflows", null)?.let { return Codec.decode(it) }
+            // Version 1 kept plain schedules; turn them into sound workflows once.
+            val old = p.getString("schedules", null) ?: return emptyList()
+            val migrated = Codec.decodeV1(old)
+            p.edit().putString("workflows", Codec.encode(migrated)).remove("schedules").commit()
+            return migrated
+        }
+        set(v) { p.edit().putString("workflows", Codec.encode(v)).commit() }
+
+    fun upsert(w: Workflow) {
+        val list = workflows.toMutableList()
+        val i = list.indexOfFirst { it.id == w.id }
+        if (i >= 0) list[i] = w else list += w
+        workflows = list.sortedWith(compareBy({ (it.trigger as? TimeTrigger)?.hour ?: 99 }, { (it.trigger as? TimeTrigger)?.minute ?: 0 }, { it.id }))
     }
 
     fun remove(id: Long) {
-        schedules = schedules.filterNot { it.id == id }
+        workflows = workflows.filterNot { it.id == id }
     }
 
-    fun newId(): Long = (schedules.maxOfOrNull { it.id } ?: 0L) + 1
-
-    companion object {
-        fun encode(list: List<Schedule>): String = JSONArray().apply {
-            list.forEach { s ->
-                put(JSONObject().apply {
-                    put("id", s.id)
-                    put("h", s.hour)
-                    put("m", s.minute)
-                    put("on", s.enabled)
-                    put("days", JSONArray().apply { s.days.sortedBy { it.value }.forEach { put(it.value) } })
-                })
-            }
-        }.toString()
-
-        fun decode(json: String): List<Schedule> = try {
-            val a = JSONArray(json)
-            (0 until a.length()).map { i ->
-                val o = a.getJSONObject(i)
-                val d = o.getJSONArray("days")
-                Schedule(
-                    id = o.getLong("id"),
-                    hour = o.getInt("h"),
-                    minute = o.getInt("m"),
-                    days = (0 until d.length()).map { DayOfWeek.of(d.getInt(it)) }.toSet(),
-                    enabled = o.optBoolean("on", true),
-                )
-            }
-        } catch (e: Exception) {
-            emptyList()
-        }
-    }
+    fun newId(): Long = (workflows.maxOfOrNull { it.id } ?: 0L) + 1
 }

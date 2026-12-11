@@ -19,6 +19,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
+import com.yonatanariel.sleepsound.core.Sound
 import com.yonatanariel.sleepsound.core.Volume
 
 /** Plays the chosen file in the foreground, so it keeps going with the screen off. */
@@ -27,6 +28,7 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var audio: AudioManager
     private var player: MediaPlayer? = null
+    private var workflowId = -1L
     private var focus: AudioFocusRequest? = null
     private var savedVolume = -1
     private var appliedVolume = -1
@@ -53,6 +55,7 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
                 return START_NOT_STICKY
             }
             else -> {
+                if (player == null) workflowId = intent?.getLongExtra(EXTRA_WORKFLOW, -1L) ?: -1L
                 if (!goForeground()) return START_NOT_STICKY
                 if (player == null) startPlayback()
             }
@@ -61,7 +64,7 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     private fun goForeground(): Boolean = try {
-        val n = playingNotification(Store(this).fileName)
+        val n = playingNotification(Store(this).soundFor(workflowId).name)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIF_PLAYING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
         } else {
@@ -76,8 +79,8 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
     }
 
     private fun startPlayback() {
-        val store = Store(this)
-        val uri = store.fileUri
+        val sound = Store(this).soundFor(workflowId)
+        val uri = sound.uri
         if (uri == null) {
             fail("No sound file is chosen. Open Sleep Sound and choose one.")
             return
@@ -90,14 +93,14 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
             mp.setAudioAttributes(attrs)
             mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
             mp.setDataSource(this, Uri.parse(uri))
-            mp.isLooping = store.loop
-            mp.setOnPreparedListener { onPrepared(it, store) }
+            mp.isLooping = sound.loop
+            mp.setOnPreparedListener { onPrepared(it, sound) }
             mp.setOnCompletionListener { if (!it.isLooping) stopPlayback() }
             mp.setOnErrorListener { _, what, extra ->
                 fail("The sound stopped because of a playback error ($what, $extra).")
                 true
             }
-            applyVolume(store.volumePercent)
+            applyVolume(sound.volumePercent)
             requestFocus()
             mp.prepareAsync()
         } catch (e: Exception) {
@@ -106,16 +109,16 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
         }
     }
 
-    private fun onPrepared(mp: MediaPlayer, store: Store) {
+    private fun onPrepared(mp: MediaPlayer, sound: Sound) {
         if (player !== mp) return
-        val fade = store.fadeIn
+        val fade = sound.fadeIn
         mp.setVolume(if (fade) 0f else 1f, if (fade) 0f else 1f)
         mp.start()
         playing = true
         startedAt = System.currentTimeMillis()
         Log.i(TAG, "Playing, duration ${mp.duration} ms")
         if (fade) ramp(mp, 0f, 1f, FADE_IN_MS, null)
-        val stopAfter = stopAfterOverrideMs ?: (store.stopAfterMinutes * 60_000L)
+        val stopAfter = stopAfterOverrideMs ?: (sound.stopAfterMinutes * 60_000L)
         if (stopAfter > 0) {
             handler.postDelayed({ fadeOutAndStop() }, maxOf(0L, stopAfter - FADE_OUT_MS))
         }
@@ -292,6 +295,7 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
     companion object {
         private const val TAG = "SleepPlayer"
         const val ACTION_PLAY = "com.yonatanariel.sleepsound.PLAY"
+        const val EXTRA_WORKFLOW = "workflow_id"
         const val ACTION_STOP = "com.yonatanariel.sleepsound.STOP"
         const val NOTIF_PLAYING = 1
         const val NOTIF_PROBLEM = 2
@@ -312,8 +316,10 @@ class PlayerService : Service(), AudioManager.OnAudioFocusChangeListener {
 
         private fun changed() { onChanged?.invoke() }
 
-        fun start(context: Context) {
+        /** Plays the sound of [workflowId], or the main screen's sound when it is -1. */
+        fun start(context: Context, workflowId: Long = -1L) {
             val i = Intent(context, PlayerService::class.java).setAction(ACTION_PLAY)
+                .putExtra(EXTRA_WORKFLOW, workflowId)
             try {
                 context.startForegroundService(i)
             } catch (e: Exception) {

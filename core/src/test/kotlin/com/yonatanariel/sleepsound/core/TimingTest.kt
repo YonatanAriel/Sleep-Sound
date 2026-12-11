@@ -11,6 +11,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
+/** A sound workflow on a time trigger, as the main screen makes them. */
+private fun Schedule(id: Long, h: Int, m: Int, days: Set<java.time.DayOfWeek>, enabled: Boolean = true) =
+    Workflow(id, TimeTrigger(h, m, days), PlaySound(), enabled)
+
 class TimingTest {
     private val tz = ZoneId.of("Asia/Jerusalem")
 
@@ -40,7 +44,7 @@ class TimingTest {
     @Test fun onceFiresAtNextOccurrenceOfTheTime() {
         val s = Schedule(1, 6, 30, emptySet())
         assertEquals(at(11, 6, 30), Timing.nextTrigger(s, at(10, 22, 0)))
-        assertEquals(at(10, 23, 0), Timing.nextTrigger(s.copy(hour = 23, minute = 0), at(10, 22, 0)))
+        assertEquals(at(10, 23, 0), Timing.nextTrigger(Schedule(1, 23, 0, emptySet()), at(10, 22, 0)))
     }
 
     @Test fun disabledIsNull() {
@@ -97,5 +101,12 @@ class TimingTest {
         assertEquals(1, Volume.toIndex(1, 0, 15)) // never silent above 0
         assertEquals(25, Volume.toIndex(100, 0, 25))
         assertEquals(15, Volume.toIndex(150, 0, 15))
+    }
+}
+
+class WorkflowTest {
+    @Test fun onceComesFromTheTrigger() {
+        assertEquals(true, TimeTrigger(6, 0, emptySet()).once)
+        assertEquals(false, TimeTrigger(6, 0, setOf(java.time.DayOfWeek.MONDAY)).once)
     }
 }

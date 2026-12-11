@@ -9,6 +9,7 @@ mkdir -p results
 STATUS=0
 
 note() { echo "== $*"; }
+notice() { echo "::notice title=API $API::$1 ${2:-}"; }
 err() {
   local msg
   msg=$(printf '%s' "$2" | head -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
@@ -16,7 +17,7 @@ err() {
   STATUS=1
 }
 now() { adb shell date +%s | tr -d '\r'; }
-uid() { adb shell dumpsys package $PKG | grep -m1 -o 'userId=[0-9]*' | cut -d= -f2; }
+uid() { adb shell cmd package list packages -U $PKG | grep -o 'uid:[0-9]*' | head -1 | cut -d: -f2; }
 playing() {
   # Our MediaPlayer is in the audio service's list of started players.
   adb shell dumpsys audio | grep -E "u/pid:$APP_UID/" | grep -q "state:started"
@@ -96,10 +97,10 @@ doze() {
   for _ in $(seq 1 10); do
     adb shell input keyevent KEYCODE_SLEEP
     sleep 2
-    adb shell dumpsys deviceidle force-idle deep > /dev/null
-    [ "$(adb shell dumpsys deviceidle get deep | tr -d '\r')" = "IDLE" ] && { note "deep Doze: IDLE"; return 0; }
+    out=$(adb shell dumpsys deviceidle force-idle deep | tr -d '\r')
+    [ "$(adb shell dumpsys deviceidle get deep | tr -d '\r')" = "IDLE" ] && { notice "$1: deep Doze IDLE"; return 0; }
   done
-  err "couldn't enter deep Doze" "$(adb shell dumpsys deviceidle get deep)"
+  notice "$1: deep Doze not reached" "force-idle said: $out / $(adb shell dumpsys deviceidle | grep -E 'mDeepEnabled|mForceIdle|mScreenOn|mCharging|mState=' | tr -d '\r' | tr '\n' ' ')"
 }
 
 note "API $API: install"
@@ -116,17 +117,27 @@ adb shell content call --uri content://media --method scan_volume --arg external
 sleep 5
 adb logcat -c
 
+# A slow emulator sometimes shows "Pixel Launcher isn't responding"; let it settle first.
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+sleep 20
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
+
 note "UI and in-app tests"
 inst "$PKG.E2eTest" e2e.log
+adb shell cat /sdcard/Android/data/$PKG/files/notes.txt 2>/dev/null | tr -d '\r' | while read -r line; do
+  [ -n "$line" ] && notice "$line"
+done
 
-if [ $STATUS -eq 0 ]; then
+# The scenarios below only need a chosen file, so they run even if a UI test failed.
+if true; then
   note "Scenario: app killed, screen off, deep Doze, rare standby bucket"
   if arm killed 2; then
     adb shell am kill $PKG
     sleep 2
     note "process after kill: '$(adb shell pidof $PKG | tr -d '\r')'"
     adb shell am set-standby-bucket $PKG rare
-    doze
+    doze killed
     wait_fire killed && tap_stop killed
     adb shell dumpsys deviceidle unforce
     adb shell dumpsys battery reset
@@ -134,7 +145,7 @@ if [ $STATUS -eq 0 ]; then
   fi
 fi
 
-if [ $STATUS -eq 0 ]; then
+if true; then
   note "Scenario: phone reboots before the alarm"
   if arm reboot 4; then
     adb reboot

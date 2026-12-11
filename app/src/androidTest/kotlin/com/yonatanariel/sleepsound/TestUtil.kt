@@ -23,14 +23,33 @@ object T {
         return FileInputStream(pfd.fileDescriptor).use { it.readBytes().toString(Charsets.UTF_8) }.also { pfd.close() }
     }
 
+    /** Closes a "<app> isn't responding" dialog from a slow emulator, if one is showing. */
+    fun dismissAnr() {
+        repeat(3) {
+            if (!device.hasObject(By.textContains("isn't responding"))) return
+            device.findObject(By.text(java.util.regex.Pattern.compile("(?i)wait")))?.click()
+            device.waitForIdle()
+            Thread.sleep(1_000)
+        }
+    }
+
+    /** A line for the CI summary (the host script turns these into notices). */
+    fun note(msg: String) {
+        try {
+            File(ctx.getExternalFilesDir(null), "notes.txt").appendText(msg.replace('\n', ' ') + "\n")
+        } catch (_: Exception) {}
+    }
+
     fun launch() {
         device.wakeUp()
         sh("wm dismiss-keyguard")
+        dismissAnr()
         ctx.startActivity(
             Intent(ctx, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        check(device.wait(Until.hasObject(By.pkg(pkg)), 15_000)) {
+        if (!device.wait(Until.hasObject(By.pkg(pkg)), 15_000)) dismissAnr()
+        check(device.wait(Until.hasObject(By.pkg(pkg)), 10_000)) {
             "App didn't open. Top: ${device.currentPackageName}. Screen: ${texts()}. " +
                 sh("dumpsys activity activities").lines().filter { "mResumedActivity" in it || "topResumedActivity" in it || "ResumedActivity" in it }.take(4)
         }
@@ -59,6 +78,13 @@ object T {
         }
         return cond()
     }
+
+    /** A "play the shared sound at a time" workflow, like the main screen makes. */
+    fun sched(id: Long, h: Int, m: Int, days: Set<java.time.DayOfWeek>, enabled: Boolean = true) =
+        com.yonatanariel.sleepsound.core.Workflow(
+            id, com.yonatanariel.sleepsound.core.TimeTrigger(h, m, days),
+            com.yonatanariel.sleepsound.core.PlaySound(), enabled,
+        )
 
     fun musicVolume(): Int = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
     fun setMusicVolume(v: Int) = audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)

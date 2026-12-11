@@ -27,7 +27,9 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.yonatanariel.sleepsound.core.Labels
-import com.yonatanariel.sleepsound.core.Schedule
+import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.TimeTrigger
+import com.yonatanariel.sleepsound.core.Workflow
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -216,21 +218,26 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    private fun editSchedule(existing: Schedule?) {
-        val h = existing?.hour ?: 6
-        val m = existing?.minute ?: 30
+    /** Adds or edits a "play the sound at a time" workflow. */
+    private fun editSchedule(existing: Workflow?) {
+        val t = existing?.trigger as? TimeTrigger
+        val h = t?.hour ?: 6
+        val m = t?.minute ?: 30
         TimePickerDialog(this, { _, hour, minute -> pickDays(existing, hour, minute) }, h, m, true).show()
     }
 
-    private fun pickDays(existing: Schedule?, hour: Int, minute: Int) {
-        val checked = BooleanArray(7) { i -> existing?.days?.contains(Labels.WEEK[i]) ?: true }
+    private fun pickDays(existing: Workflow?, hour: Int, minute: Int) {
+        val oldDays = (existing?.trigger as? TimeTrigger)?.days
+        val checked = BooleanArray(7) { i -> oldDays?.contains(Labels.WEEK[i]) ?: true }
         AlertDialog.Builder(this)
             .setTitle("Repeat at ${Labels.time(hour, minute)} on")
             .setMultiChoiceItems(Labels.LONG.toTypedArray(), checked) { _, i, on -> checked[i] = on }
             .setPositiveButton("Save") { _, _ ->
                 val days = Labels.WEEK.filterIndexed { i, _ -> checked[i] }.toSet()
-                val s = Schedule(existing?.id ?: store.newId(), hour, minute, days, enabled = true)
-                store.upsert(s)
+                val trigger = TimeTrigger(hour, minute, days)
+                val w = existing?.copy(trigger = trigger, enabled = true)
+                    ?: Workflow(store.newId(), trigger, PlaySound())
+                store.upsert(w)
                 Scheduler.reschedule(this)
                 refresh()
                 if (days.isEmpty()) Toast.makeText(this, "No days picked, so it plays once", Toast.LENGTH_SHORT).show()
@@ -285,19 +292,21 @@ class MainActivity : Activity() {
         fileName.text = store.fileName ?: "No file chosen"
 
         // Schedules
-        val list = store.schedules
+        // This screen shows the "play a sound at a time" workflows. Other kinds get their own rows.
+        val list = store.workflows.filter { it.trigger is TimeTrigger && it.action is PlaySound }
         emptyText.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         scheduleList.removeAllViews()
         for (s in list) {
+            val t = s.trigger as TimeTrigger
             val row = layoutInflater.inflate(R.layout.item_schedule, scheduleList, false)
             row.findViewById<TextView>(R.id.rowTime).apply {
-                text = Labels.time(s.hour, s.minute)
+                text = Labels.time(t.hour, t.minute)
                 alpha = if (s.enabled) 1f else 0.45f
             }
-            row.findViewById<TextView>(R.id.rowDays).text = Labels.days(s.days)
+            row.findViewById<TextView>(R.id.rowDays).text = Labels.days(t.days)
             row.findViewById<Switch>(R.id.rowSwitch).apply {
                 isChecked = s.enabled
-                contentDescription = "Turn ${Labels.time(s.hour, s.minute)} on or off"
+                contentDescription = "Turn ${Labels.time(t.hour, t.minute)} on or off"
                 setOnCheckedChangeListener { _, on ->
                     store.upsert(s.copy(enabled = on))
                     Scheduler.reschedule(this@MainActivity)

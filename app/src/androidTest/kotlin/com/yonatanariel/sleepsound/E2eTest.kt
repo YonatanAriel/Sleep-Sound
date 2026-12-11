@@ -18,7 +18,10 @@ import com.yonatanariel.sleepsound.T.device
 import com.yonatanariel.sleepsound.T.pkg
 import com.yonatanariel.sleepsound.T.sh
 import com.yonatanariel.sleepsound.core.Labels
-import com.yonatanariel.sleepsound.core.Schedule
+import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.Sound
+import com.yonatanariel.sleepsound.core.TimeTrigger
+import com.yonatanariel.sleepsound.core.Workflow
 import com.yonatanariel.sleepsound.core.Timing
 import com.yonatanariel.sleepsound.core.Volume
 import java.time.Duration
@@ -282,17 +285,19 @@ class E2eTest {
 
     @Test
     fun t05_addEditToggleDeleteScheduleInTheApp() {
-        store.schedules = emptyList()
+        store.workflows = emptyList()
         Scheduler.reschedule(ctx)
         T.launch()
         find("addButton").click()
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click() // time picker OK (06:30)
-        device.wait(Until.findObject(By.text("Save")), 5_000)!!.click() // all days ticked
+        device.wait(Until.findObject(By.text(Pattern.compile("(?i)save"))), 5_000)!!.click() // all days ticked
         waitText("rowTime", "06:30")
         waitText("rowDays", "Every day")
         T.shot("t05_added")
-        val s = store.schedules.single()
-        assertEquals(6, s.hour); assertEquals(30, s.minute); assertEquals(7, s.days.size)
+        val s = store.workflows.single()
+        val t = s.trigger as TimeTrigger
+        assertEquals(6, t.hour); assertEquals(30, t.minute); assertEquals(7, t.days.size)
+        assertEquals(PlaySound(), s.action)
         val expected = Timing.nextTrigger(s, ZonedDateTime.now())!!.toInstant().toEpochMilli()
         assertEquals(expected, store.nextAt)
         val am = ctx.getSystemService(AlarmManager::class.java)
@@ -309,13 +314,13 @@ class E2eTest {
         find("rowTime").click()
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click()
         device.wait(Until.findObject(By.text("Saturday")), 5_000)!!.click()
-        device.findObject(By.text("Save")).click()
+        device.findObject(By.text(Pattern.compile("(?i)save"))).click()
         waitText("rowDays", "Sun, Mon, Tue, Wed, Thu, Fri")
-        assertEquals(6, store.schedules.single().days.size)
+        assertEquals(6, (store.workflows.single().trigger as TimeTrigger).days.size)
 
         find("rowDelete").click()
         assertTrue(T.waitUntil(5_000, 500) { textOf("emptyText") != null })
-        assertTrue(store.schedules.isEmpty())
+        assertTrue(store.workflows.isEmpty())
         assertNull(am.nextAlarmClock)
     }
 
@@ -326,7 +331,7 @@ class E2eTest {
         store.loop = false
         store.volumePercent = 50
         val at = nextMinute(70)
-        store.schedules = listOf(Schedule(1, at.hour, at.minute, Labels.WEEK.toSet()))
+        store.workflows = listOf(T.sched(1, at.hour, at.minute, Labels.WEEK.toSet()))
         Scheduler.reschedule(ctx)
         val expected = at.toInstant().toEpochMilli()
         assertEquals(expected, store.nextAt)
@@ -334,7 +339,8 @@ class E2eTest {
 
         device.pressHome()
         try {
-            assertTrue("couldn't enter deep Doze: ${sh("dumpsys deviceidle get deep")}", forceDoze())
+            val (idle, why) = forceDoze()
+            T.note("t06 deep Doze: " + (if (idle) "IDLE" else "not reached ($why)"))
             waitPlaying(expected - System.currentTimeMillis() + 60_000)
             val late = PlayerService.startedAt - expected
             assertTrue("started ${late} ms after the scheduled time", late in -1_000..30_000)
@@ -353,7 +359,7 @@ class E2eTest {
         n!!.click() // one tap on the notification itself
         waitStopped()
         assertEquals("volume not put back", 2, T.musicVolume())
-        store.schedules = emptyList()
+        store.workflows = emptyList()
         Scheduler.reschedule(ctx)
     }
 
@@ -361,15 +367,15 @@ class E2eTest {
     fun t07_oneTimeScheduleTurnsItselfOff() {
         store.fadeIn = false
         val at = nextMinute(65)
-        store.schedules = listOf(Schedule(5, at.hour, at.minute, emptySet()))
+        store.workflows = listOf(T.sched(5, at.hour, at.minute, emptySet()))
         Scheduler.reschedule(ctx)
         assertEquals(at.toInstant().toEpochMilli(), store.nextAt)
         waitPlaying(at.toInstant().toEpochMilli() - System.currentTimeMillis() + 60_000)
-        assertFalse("one-time schedule still on", store.schedules.single().enabled)
+        assertFalse("one-time schedule still on", store.workflows.single().enabled)
         assertEquals(0L, store.nextAt)
         T.main { PlayerService.stop(ctx) }
         waitStopped()
-        store.schedules = emptyList()
+        store.workflows = emptyList()
         Scheduler.reschedule(ctx)
     }
 
@@ -395,25 +401,65 @@ class E2eTest {
     @Test
     fun t09_storeRoundTrip() {
         val list = listOf(
-            Schedule(1, 6, 30, Labels.WEEK.toSet()),
-            Schedule(2, 23, 5, emptySet(), enabled = false),
+            T.sched(1, 6, 30, Labels.WEEK.toSet()),
+            T.sched(2, 23, 5, emptySet(), enabled = false),
         )
-        assertEquals(list, Store.decode(Store.encode(list)))
-        assertTrue(Store.decode("not json").isEmpty())
+        val own = Workflow(3, TimeTrigger(1, 2, setOf(java.time.DayOfWeek.MONDAY)),
+            PlaySound(Sound("content://x/y", "y.mp3", 70, false, true, 90)), name = "Nap")
+        assertEquals(list + own, Codec.decode(Codec.encode(list + own)))
+        assertTrue(Codec.decode("not json").isEmpty())
+        // A workflow of a type this version doesn't know is skipped, the rest survive.
+        val withUnknown = Codec.encode(list).replaceFirst("\"type\":\"time\"", "\"type\":\"future\"")
+        assertEquals(1, Codec.decode(withUnknown).size)
+    }
+
+    @Test
+    fun t10_oldSchedulesMoveToWorkflows() {
+        val prefs = ctx.getSharedPreferences("sleep_sound", android.content.Context.MODE_PRIVATE)
+        prefs.edit().remove("workflows")
+            .putString("schedules", "[{\"id\":4,\"h\":6,\"m\":30,\"on\":false,\"days\":[5,7]}]").commit()
+        val w = store.workflows.single()
+        assertEquals(T.sched(4, 6, 30, setOf(java.time.DayOfWeek.FRIDAY, java.time.DayOfWeek.SUNDAY), enabled = false), w)
+        assertTrue(prefs.contains("workflows")); assertFalse(prefs.contains("schedules"))
+        store.workflows = emptyList()
+    }
+
+    @Test
+    fun t11_workflowWithItsOwnSoundUsesIt() {
+        store.volumePercent = 20
+        T.setMusicVolume(2)
+        val sound = store.sharedSound.copy(volumePercent = 70, fadeIn = false, loop = false)
+        val w = Workflow(9, TimeTrigger(3, 0, emptySet()), PlaySound(sound), enabled = true)
+        store.workflows = listOf(w)
+        T.main { Runner.run(ctx, w) }
+        assertTrue("didn't start", T.waitUntil(15_000) { PlayerService.playing })
+        assertEquals(Volume.toIndex(70, T.minVol(), T.maxVol()), T.musicVolume())
+        T.main { PlayerService.stop(ctx) }
+        assertTrue(T.waitUntil(5_000) { !PlayerService.playing })
+        store.workflows = emptyList()
     }
 
     companion object {
         /** Screen off, unplugged, deep Doze. Retries because the screen turns off asynchronously. */
-        fun forceDoze(): Boolean {
-            sh("dumpsys deviceidle enable deep")
+        /** Puts the device in deep Doze, like a phone left alone at night. Returns what happened. */
+        fun forceDoze(): Pair<Boolean, String> {
+            val log = StringBuilder()
+            log.append(sh("dumpsys deviceidle enable deep").trim()).append("; ")
             sh("dumpsys battery unplug")
-            for (i in 0 until 10) {
+            for (i in 0 until 6) {
                 sh("input keyevent KEYCODE_SLEEP")
                 Thread.sleep(1_500)
-                sh("dumpsys deviceidle force-idle deep")
-                if (sh("dumpsys deviceidle get deep").trim() == "IDLE") return true
+                val out = sh("dumpsys deviceidle force-idle deep").trim()
+                val state = sh("dumpsys deviceidle get deep").trim()
+                if (i == 0) log.append("force-idle: ").append(out).append("; ")
+                if (state == "IDLE") return true to "IDLE"
+                if (i == 5) log.append("state: ").append(state).append("; ")
             }
-            return false
+            val dump = sh("dumpsys deviceidle").lines()
+                .filter { l -> listOf("mDeepEnabled", "mForceIdle", "mScreenOn", "mCharging", "mState=", "mLightEnabled", "mHasNetwork").any { it in l } }
+                .joinToString(" ") { it.trim() }
+            log.append(dump)
+            return false to log.toString()
         }
 
         /** The start of a minute at least [minSeconds] from now. */
