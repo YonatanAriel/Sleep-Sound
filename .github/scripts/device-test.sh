@@ -18,10 +18,12 @@ err() {
 }
 now() { adb shell date +%s | tr -d '\r'; }
 uid() { adb shell cmd package list packages -U $PKG | grep -o 'uid:[0-9]*' | head -1 | cut -d: -f2; }
-playing() {
-  # Our MediaPlayer is in the audio service's list of started players.
-  adb shell dumpsys audio | grep -E "u/pid:$APP_UID/" | grep -q "state:started"
+# Epoch second of the app's last "Playing" log line since logcat was cleared, or nothing.
+started_at() {
+  adb logcat -d -v epoch -s SleepPlayer:I | tr -d '\r' | grep 'Playing, duration' | tail -1 | awk '{print int($1)}'
 }
+playing() { [ -n "$(adb shell pidof $PKG | tr -d '\r')" ] && service_up; }
+app_log() { adb logcat -d -s SleepAlarm SleepPlayer SleepScheduler AndroidRuntime | grep -v 'at android\|at java\|at com.android' | tail -25; }
 service_up() { adb shell dumpsys activity services $PKG | grep -q "PlayerService"; }
 music_volume() {
   adb shell dumpsys audio | awk '/- STREAM_MUSIC:/{f=1} f&&/Current:/{print; exit}' | tr -d '\r'
@@ -70,15 +72,16 @@ arm() {
   sleep 2
   adb shell dumpsys alarm | grep -B2 -A8 "$PKG" | head -30 > "results/alarm-$1.txt"
   if ! grep -q "$PKG" "results/alarm-$1.txt"; then err "$1: no alarm set" "$(cat "results/alarm-$1.txt")"; return 1; fi
+  adb logcat -c
   note "$1: armed for $AT (expect volume index $EXPECTED)"
 }
 
 wait_fire() {
   local deadline=$(( AT / 1000 + 90 )) t
   while [ "$(now)" -lt "$deadline" ]; do
-    if playing; then
-      t=$(now)
-      note "$1: playing at $t, scheduled $(( AT / 1000 )) (late by $(( t - AT / 1000 )) s)"
+    t=$(started_at)
+    if [ -n "$t" ]; then
+      notice "$1: started $(( t - AT / 1000 )) s after the scheduled time"
       if [ $(( t - AT / 1000 )) -gt 45 ]; then err "$1: started late" "late by $(( t - AT / 1000 )) s"; fi
       local vol; vol=$(music_volume)
       note "$1: media volume: $vol"
@@ -87,7 +90,8 @@ wait_fire() {
     fi
     sleep 3
   done
-  err "$1: sound never started" "$(adb logcat -d -s SleepAlarm SleepPlayer SleepScheduler ActivityManager:W | tail -40)"
+  err "$1: sound never started" "app log: $(app_log)
+alarms: $(adb shell dumpsys alarm | grep -B1 -A6 "$PKG" | head -24)"
   return 1
 }
 
@@ -122,6 +126,11 @@ adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 sleep 20
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
+
+# Real phones leave deep Doze about an hour before an alarm-clock alarm, so Doze can't be
+# forced with one due in two minutes. Shrink that window so the tests can reach deep Doze.
+adb shell settings put global device_idle_constants min_time_to_alarm=10000 > /dev/null 2>&1 || true
+adb shell device_config put device_idle min_time_to_alarm 10000 > /dev/null 2>&1 || true
 
 note "UI and in-app tests"
 inst "$PKG.E2eTest" e2e.log
