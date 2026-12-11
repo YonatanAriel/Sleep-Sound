@@ -12,7 +12,7 @@ note() { echo "== $*"; }
 notice() { echo "::notice title=API $API::$1 ${2:-}"; }
 err() {
   local msg
-  msg=$(printf '%s' "$2" | head -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
+  msg=$(printf '%s' "${2:-$1}" | head -c 3500 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')
   echo "::error title=API $API: $1::$msg"
   STATUS=1
 }
@@ -44,8 +44,15 @@ tap_stop() {
   sleep 1
   adb shell cmd statusbar expand-notifications
   sleep 3
-  adb shell uiautomator dump /sdcard/ui.xml > /dev/null
-  adb pull /sdcard/ui.xml "results/ui-$1.xml" > /dev/null
+  # uiautomator dump fails while the screen is still animating, so try a few times.
+  rm -f "results/ui-$1.xml"
+  for _ in $(seq 1 6); do
+    adb shell rm -f /sdcard/ui.xml
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
+    adb pull /sdcard/ui.xml "results/ui-$1.xml" > /dev/null 2>&1 && break
+    sleep 2
+  done
+  [ -f "results/ui-$1.xml" ] || { err "$1: couldn't read the screen" "uiautomator dump failed 6 times"; return 1; }
   # Prefer the Stop button; fall back to the notification itself (also stops it).
   local bounds
   bounds=$(grep -o -i 'text="stop"[^>]*bounds="[^"]*"' "results/ui-$1.xml" | grep -o 'bounds="[^"]*"' | head -1)
@@ -102,7 +109,8 @@ doze() {
     adb shell input keyevent KEYCODE_SLEEP
     sleep 2
     out=$(adb shell dumpsys deviceidle force-idle deep | tr -d '\r')
-    [ "$(adb shell dumpsys deviceidle get deep | tr -d '\r')" = "IDLE" ] && { notice "$1: deep Doze IDLE"; return 0; }
+    st=$(adb shell dumpsys deviceidle get deep | tr -d '\r')
+    case "$st" in IDLE|IDLE_MAINTENANCE) notice "$1: deep Doze $st"; return 0 ;; esac
   done
   notice "$1: deep Doze not reached" "force-idle said: $out / $(adb shell dumpsys deviceidle | grep -E 'mDeepEnabled|mForceIdle|mScreenOn|mCharging|mState=' | tr -d '\r' | tr '\n' ' ')"
 }
@@ -129,7 +137,12 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null
 
 # Real phones leave deep Doze about an hour before an alarm-clock alarm, so Doze can't be
 # forced with one due in two minutes. Shrink that window so the tests can reach deep Doze.
+# No animations: faster, and uiautomator can read the screen sooner.
+for a in window_animation_scale transition_animation_scale animator_duration_scale; do
+  adb shell settings put global $a 0
+done
 adb shell settings put global device_idle_constants min_time_to_alarm=10000 > /dev/null 2>&1 || true
+adb shell device_config set_sync_disabled_for_tests persistent > /dev/null 2>&1 || true
 adb shell device_config put device_idle min_time_to_alarm 10000 > /dev/null 2>&1 || true
 
 note "UI and in-app tests"

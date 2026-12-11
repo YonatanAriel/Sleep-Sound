@@ -461,7 +461,7 @@ class E2eTest {
                 val out = sh("dumpsys deviceidle force-idle deep").trim()
                 val state = sh("dumpsys deviceidle get deep").trim()
                 if (i == 0) log.append("force-idle: ").append(out).append("; ")
-                if (state == "IDLE") return true to "IDLE"
+                if (state == "IDLE" || state == "IDLE_MAINTENANCE") return true to state
                 if (i == 5) log.append("state: ").append(state).append("; ")
             }
             val dump = sh("dumpsys deviceidle").lines()
