@@ -58,10 +58,10 @@ jobs:
           aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           {
             echo '### APK manifest'; echo '```'
-            "$aapt2" dump badging out/sleep-sound.apk | grep -E "^(package|sdkVersion|targetSdkVersion|uses-permission)"
+            "$aapt2" dump badging out/sleep-sound.apk | grep -E "^(package|minSdkVersion|sdkVersion|targetSdkVersion|uses-permission)"
             "$aapt2" dump xmltree --file AndroidManifest.xml out/sleep-sound.apk \
               | grep -E "E: (activity|service|receiver|provider|action)|A: .*(:name|:exported|:permission|:foregroundServiceType|allowBackup)" \
-              | grep -v "uses-permission"
+              | grep -v "android.permission\."
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
