@@ -52,6 +52,18 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk out/sleep-sound.apk
           cp app/build/outputs/apk/androidTest/release/app-release-androidTest.apk out/tests.apk
           ls -la out
+      - name: Show what the APK asks for
+        # Permissions, SDK levels and components, so a build-tool update that changes them is easy to spot.
+        run: |
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          {
+            echo '### APK manifest'; echo '```'
+            "$aapt2" dump badging out/sleep-sound.apk | grep -E "^(package|minSdkVersion|sdkVersion|targetSdkVersion|uses-permission)"
+            "$aapt2" dump xmltree --file AndroidManifest.xml out/sleep-sound.apk \
+              | grep -E "E: (activity|service|receiver|provider|action)|A: .*(:name|:exported|:permission|:foregroundServiceType|allowBackup)" \
+              | grep -v "android.permission\."
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: apk
