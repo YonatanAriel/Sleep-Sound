@@ -76,7 +76,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 34, 35]
+        # Each emulator run takes about 18 minutes of the free Actions minutes.
+        # main tests Android 11, 14 and 15; other branches test Android 14 only.
+        api: ${{ fromJSON(github.ref == 'refs/heads/main' && '[30, 34, 35]' || '[34]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
