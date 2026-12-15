@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 // CircleCI pipeline number plus 20, so new builds install over the GitHub-built 1.0.11.
@@ -22,20 +21,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
-    // One fixed key so every new APK installs as an update over the old one.
+    // Release signing key comes from GitHub Actions secrets (decoded to a file by the workflow).
+    // Without it (local builds, or CI before the secrets exist) the build uses the machine's own
+    // debug key, which can't update an installed release.
+    val keystorePath: String? = System.getenv("SLEEP_KEYSTORE")
+    val hasReleaseKey = keystorePath != null && file(keystorePath).exists()
     signingConfigs {
-        getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("SLEEP_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("SLEEP_KEY_ALIAS") ?: "sleepsound"
+                keyPassword = System.getenv("SLEEP_KEY_PASSWORD") ?: System.getenv("SLEEP_KEYSTORE_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "release" else "debug")
         }
     }
 
@@ -56,5 +61,5 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:rules:1.6.1")
-    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.4.1")
 }
