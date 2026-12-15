@@ -88,6 +88,21 @@
                 <Button android:id="@+id/batteryButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:text="Allow" style="@style/Btn" />
             </LinearLayout>
+            <LinearLayout android:id="@+id/tapRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:gravity="center_vertical" android:orientation="horizontal">
+                    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:text="Turn on Sleep Sound in Accessibility, for app and YouTube workflows." style="@style/Body" />
+                    <Button android:id="@+id/tapButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:text="Open" style="@style/Btn" />
+                </LinearLayout>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="If the switch is grey: App info, the ⋮ menu, Allow restricted settings, then try again."
+                    style="@style/Hint" />
+                <Button android:id="@+id/appInfoButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Open App info" style="@style/Btn" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Sound -->
@@ -146,6 +161,25 @@
                 style="@style/Hint" />
             <LinearLayout android:id="@+id/scheduleList" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+
+        <!-- Other workflows -->
+        <LinearLayout style="@style/Card">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView style="@style/CardTitle" android:layout_width="0dp" android:layout_weight="1" android:text="Workflows" />
+                <Button android:id="@+id/addWorkflowButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="+ Add" style="@style/Btn" />
+            </LinearLayout>
+            <TextView android:id="@+id/workflowEmpty" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Start the sound when something happens, like plugging in the charger. Or skip YouTube ads."
+                style="@style/Hint" />
+            <LinearLayout android:id="@+id/workflowList" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                android:text="Tap a schedule or workflow to change it or add conditions, like only between 23:00 and 07:00."
+                style="@style/Hint" />
         </LinearLayout>
     </LinearLayout>
 </ScrollView>

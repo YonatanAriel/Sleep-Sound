@@ -26,6 +26,8 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import com.yonatanariel.sleepsound.core.AppTrigger
+import com.yonatanariel.sleepsound.core.Describe
 import com.yonatanariel.sleepsound.core.Labels
 import com.yonatanariel.sleepsound.core.PlaySound
 import com.yonatanariel.sleepsound.core.TimeTrigger
@@ -55,6 +57,9 @@ class MainActivity : Activity() {
     private lateinit var volumeSeek: SeekBar
     private lateinit var scheduleList: LinearLayout
     private lateinit var emptyText: TextView
+    private lateinit var workflowList: LinearLayout
+    private lateinit var workflowEmpty: TextView
+    private lateinit var editors: Editors
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,6 +77,12 @@ class MainActivity : Activity() {
         volumeSeek = findViewById(R.id.volumeSeek)
         scheduleList = findViewById(R.id.scheduleList)
         emptyText = findViewById(R.id.emptyText)
+        workflowList = findViewById(R.id.workflowList)
+        workflowEmpty = findViewById(R.id.workflowEmpty)
+        editors = Editors(this, store)
+        findViewById<Button>(R.id.addWorkflowButton).setOnClickListener { editors.addWorkflow() }
+        findViewById<Button>(R.id.tapButton).setOnClickListener { openAccessibility() }
+        findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppInfo() }
 
         stopButton.setOnClickListener { PlayerService.stop(this); refresh() }
         playButton.setOnClickListener {
@@ -215,11 +226,34 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_ASK) {
+            val then = pending
+            pending = null
+            then?.invoke(grantResults.isNotEmpty() && grantResults.any { it == PackageManager.PERMISSION_GRANTED })
+        }
         refresh()
     }
 
+    private var pending: ((Boolean) -> Unit)? = null
+
+    /** Asks for [permissions], then calls [then] with whether any was granted. */
+    fun ask(permissions: Array<String>, then: (Boolean) -> Unit) {
+        pending = then
+        requestPermissions(permissions, REQ_ASK)
+    }
+
+    fun refreshNow() = refresh()
+
+    fun openAccessibility() {
+        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+    }
+
+    fun openAppInfo() {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
+
     /** Adds or edits a "play the sound at a time" workflow. */
-    private fun editSchedule(existing: Workflow?) {
+    fun editSchedule(existing: Workflow?) {
         val t = existing?.trigger as? TimeTrigger
         val h = t?.hour ?: 6
         val m = t?.minute ?: 30
@@ -237,9 +271,7 @@ class MainActivity : Activity() {
                 val trigger = TimeTrigger(hour, minute, days)
                 val w = existing?.copy(trigger = trigger, enabled = true)
                     ?: Workflow(store.newId(), trigger, PlaySound())
-                store.upsert(w)
-                Scheduler.reschedule(this)
-                refresh()
+                editors.save(w)
                 if (days.isEmpty()) Toast.makeText(this, "No days picked, so it plays once", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Cancel", null)
@@ -286,7 +318,10 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.notifRow).visibility = if (notifOk) View.GONE else View.VISIBLE
         findViewById<View>(R.id.alarmRow).visibility = if (alarmOk) View.GONE else View.VISIBLE
         findViewById<View>(R.id.batteryRow).visibility = if (batteryOk) View.GONE else View.VISIBLE
-        setupCard.visibility = if (notifOk && alarmOk && batteryOk) View.GONE else View.VISIBLE
+        val needsTap = store.workflows.any { it.enabled && it.trigger is AppTrigger }
+        val tapOk = !needsTap || TapService.enabled(this)
+        findViewById<View>(R.id.tapRow).visibility = if (tapOk) View.GONE else View.VISIBLE
+        setupCard.visibility = if (notifOk && alarmOk && batteryOk && tapOk) View.GONE else View.VISIBLE
 
         // Sound
         fileName.text = store.fileName ?: "No file chosen"
@@ -304,6 +339,7 @@ class MainActivity : Activity() {
                 alpha = if (s.enabled) 1f else 0.45f
             }
             row.findViewById<TextView>(R.id.rowDays).text = Labels.days(t.days)
+            showConditions(row, s)
             row.findViewById<Switch>(R.id.rowSwitch).apply {
                 isChecked = s.enabled
                 contentDescription = "Turn ${Labels.time(t.hour, t.minute)} on or off"
@@ -318,14 +354,52 @@ class MainActivity : Activity() {
                 Scheduler.reschedule(this)
                 refresh()
             }
-            row.setOnClickListener { editSchedule(s) }
+            row.setOnClickListener { editors.edit(s) }
             scheduleList.addView(row)
+        }
+
+        // Every other workflow: event triggers and auto-taps.
+        val others = store.workflows.filterNot { it.trigger is TimeTrigger && it.action is PlaySound }
+        workflowEmpty.visibility = if (others.isEmpty()) View.VISIBLE else View.GONE
+        workflowList.removeAllViews()
+        for (w in others) {
+            val row = layoutInflater.inflate(R.layout.item_workflow, workflowList, false)
+            val title = Describe.trigger(w.trigger)
+            row.findViewById<TextView>(R.id.rowTitle).apply {
+                text = title
+                alpha = if (w.enabled) 1f else 0.45f
+            }
+            row.findViewById<TextView>(R.id.rowAction).text = Describe.action(w.action)
+            showConditions(row, w)
+            row.findViewById<Switch>(R.id.rowSwitch).apply {
+                isChecked = w.enabled
+                contentDescription = "Turn \"$title\" on or off"
+                setOnCheckedChangeListener { _, on ->
+                    handler.post { editors.save(w.copy(enabled = on)) }
+                }
+            }
+            row.findViewById<ImageButton>(R.id.rowDelete).setOnClickListener {
+                store.remove(w.id)
+                Scheduler.reschedule(this)
+                Monitor.sync(this)
+                refresh()
+            }
+            row.setOnClickListener { editors.edit(w) }
+            workflowList.addView(row)
+        }
+    }
+
+    private fun showConditions(row: View, w: Workflow) {
+        row.findViewById<TextView>(R.id.rowConditions).apply {
+            text = Describe.conditions(w.conditions)
+            visibility = if (w.conditions.isEmpty()) View.GONE else View.VISIBLE
         }
     }
 
     companion object {
         private const val REQ_FILE = 10
         private const val REQ_NOTIF = 11
+        private const val REQ_ASK = 12
         private var triedOnce = false
     }
 }
