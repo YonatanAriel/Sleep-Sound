@@ -85,6 +85,14 @@ data class AutoTap(val ids: List<String>, val labels: List<String>) : Action {
     }
 }
 
+/** Shows a reminder notification with a sound. */
+data class Notify(val title: String, val text: String = "") : Action
+
+/** Sets the phone's ringer. [RESTORE] puts back what it was before the last change this app made. */
+data class RingerMode(val mode: Mode) : Action {
+    enum class Mode { SILENT, VIBRATE, NORMAL, RESTORE }
+}
+
 /** How to play a sound. */
 data class Sound(
     val uri: String?,

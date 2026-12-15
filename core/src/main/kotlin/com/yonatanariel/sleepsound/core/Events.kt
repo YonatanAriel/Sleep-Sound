@@ -13,6 +13,12 @@ sealed interface Event {
     data class Wifi(val connected: Boolean, val ssid: String?) : Event
     /** The app on screen changed from [from] to [to] (package names). */
     data class App(val from: String?, val to: String?) : Event
+    /** A calendar event started ([started] true) or the last running one ended. */
+    data class Meeting(val started: Boolean) : Event
+    /** The phone started ([roaming] true) or stopped roaming. */
+    data class Roaming(val roaming: Boolean) : Event
+    /** The battery temperature moved from [from] to [to], in tenths of a degree Celsius. */
+    data class BatteryTemp(val from: Int, val to: Int) : Event
 }
 
 /** A trigger that fires when an [Event] happens, not at a time. */
@@ -56,6 +62,24 @@ data class AppTrigger(val packageName: String, val appName: String, val opened: 
         if (event !is Event.App || event.from == event.to) return false
         return if (opened) event.to == packageName else event.from == packageName
     }
+}
+
+/** A calendar event starts ([starts] true) or ends. Overlapping events count as one. */
+data class CalendarTrigger(val starts: Boolean) : EventTrigger {
+    override fun matches(event: Event) = event is Event.Meeting && event.started == starts
+}
+
+/** The phone starts roaming ([started] true) or comes back home. */
+data class RoamingTrigger(val started: Boolean = true) : EventTrigger {
+    override fun matches(event: Event) = event is Event.Roaming && event.roaming == started
+}
+
+/** The battery gets to [celsius] degrees or hotter. */
+data class BatteryTempTrigger(val celsius: Int) : EventTrigger {
+    init { require(celsius in 20..70) { "celsius $celsius" } }
+
+    override fun matches(event: Event): Boolean =
+        event is Event.BatteryTemp && event.from < celsius * 10 && event.to >= celsius * 10
 }
 
 /** What the phone is like right now, for checking [Condition]s. */
