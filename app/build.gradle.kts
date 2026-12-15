@@ -4,8 +4,8 @@ plugins {
     id("com.android.application")
 }
 
-// CircleCI pipeline number plus 20, so new builds install over the GitHub-built 1.0.11.
-val run = System.getenv("VERSION_NUMBER")?.toIntOrNull()?.plus(20)
+// CircleCI pipeline number plus 100, so its builds install over the GitHub-built 1.0.24.
+val run = System.getenv("VERSION_NUMBER")?.toIntOrNull()?.plus(100)
     ?: (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {

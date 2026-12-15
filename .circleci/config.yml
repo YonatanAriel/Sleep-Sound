@@ -29,6 +29,18 @@ jobs:
             - gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "app/build.gradle.kts" }}
             - gradle-v1-
       - run:
+          name: Decode signing key
+          command: |
+            # Set SLEEP_KEYSTORE_B64 and SLEEP_KEYSTORE_PASSWORD in the CircleCI project to sign
+            # releases with the real key; without them the APKs use a throwaway debug key.
+            if [ -n "${SLEEP_KEYSTORE_B64:-}" ]; then
+              echo "$SLEEP_KEYSTORE_B64" | base64 -d > /tmp/sleepsound.jks
+              echo "export SLEEP_KEYSTORE=/tmp/sleepsound.jks" >> "$BASH_ENV"
+              echo "Signing with the release key"
+            else
+              echo "No signing key in CircleCI; these APKs are for testing only"
+            fi
+      - run:
           name: Unit tests and APKs
           command: |
             set -o pipefail
