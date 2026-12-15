@@ -27,7 +27,11 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.yonatanariel.sleepsound.core.AppTrigger
+import com.yonatanariel.sleepsound.core.CalendarTrigger
 import com.yonatanariel.sleepsound.core.Describe
+import com.yonatanariel.sleepsound.core.RingerMode
+import com.yonatanariel.sleepsound.core.UsageSource
+import com.yonatanariel.sleepsound.core.UsageTrigger
 import com.yonatanariel.sleepsound.core.Labels
 import com.yonatanariel.sleepsound.core.PlaySound
 import com.yonatanariel.sleepsound.core.TimeTrigger
@@ -83,6 +87,10 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.addWorkflowButton).setOnClickListener { editors.addWorkflow() }
         findViewById<Button>(R.id.tapButton).setOnClickListener { openAccessibility() }
         findViewById<Button>(R.id.appInfoButton).setOnClickListener { openAppInfo() }
+        findViewById<Button>(R.id.dndButton).setOnClickListener { editors.askRinger() }
+        findViewById<Button>(R.id.calendarButton).setOnClickListener {
+            ask(arrayOf(Manifest.permission.READ_CALENDAR)) { ok -> if (ok) Monitor.restart(this); refresh() }
+        }
 
         stopButton.setOnClickListener { PlayerService.stop(this); refresh() }
         playButton.setOnClickListener {
@@ -318,10 +326,15 @@ class MainActivity : Activity() {
         findViewById<View>(R.id.notifRow).visibility = if (notifOk) View.GONE else View.VISIBLE
         findViewById<View>(R.id.alarmRow).visibility = if (alarmOk) View.GONE else View.VISIBLE
         findViewById<View>(R.id.batteryRow).visibility = if (batteryOk) View.GONE else View.VISIBLE
-        val needsTap = store.workflows.any { it.enabled && it.trigger is AppTrigger }
+        val on = store.workflows.filter { it.enabled }
+        val needsTap = on.any { it.trigger is AppTrigger || (it.trigger as? UsageTrigger)?.source is UsageSource.Apps }
         val tapOk = !needsTap || TapService.enabled(this)
         findViewById<View>(R.id.tapRow).visibility = if (tapOk) View.GONE else View.VISIBLE
-        setupCard.visibility = if (notifOk && alarmOk && batteryOk && tapOk) View.GONE else View.VISIBLE
+        val dndOk = on.none { it.action is RingerMode } || Ringer.allowed(this)
+        findViewById<View>(R.id.dndRow).visibility = if (dndOk) View.GONE else View.VISIBLE
+        val calendarOk = on.none { it.trigger is CalendarTrigger } || MeetingWatch.canRead(this)
+        findViewById<View>(R.id.calendarRow).visibility = if (calendarOk) View.GONE else View.VISIBLE
+        setupCard.visibility = if (notifOk && alarmOk && batteryOk && tapOk && dndOk && calendarOk) View.GONE else View.VISIBLE
 
         // Sound
         fileName.text = store.fileName ?: "No file chosen"

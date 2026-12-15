@@ -93,7 +93,7 @@
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:gravity="center_vertical" android:orientation="horizontal">
                     <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                        android:text="Turn on Sleep Sound in Accessibility, for app and YouTube workflows." style="@style/Body" />
+                        android:text="Turn on Sleep Sound in Accessibility, for app, app-time and YouTube workflows." style="@style/Body" />
                     <Button android:id="@+id/tapButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
                         android:text="Open" style="@style/Btn" />
                 </LinearLayout>
@@ -102,6 +102,20 @@
                     style="@style/Hint" />
                 <Button android:id="@+id/appInfoButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:text="Open App info" style="@style/Btn" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/dndRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Allow Do Not Disturb access, so meeting workflows can silence the phone." style="@style/Body" />
+                <Button android:id="@+id/dndButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Open" style="@style/Btn" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/calendarRow" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:gravity="center_vertical" android:orientation="horizontal">
+                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="Allow the calendar, for meeting workflows." style="@style/Body" />
+                <Button android:id="@+id/calendarButton" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:text="Allow" style="@style/Btn" />
             </LinearLayout>
         </LinearLayout>
 

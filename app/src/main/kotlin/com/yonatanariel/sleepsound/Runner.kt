@@ -5,7 +5,9 @@ import android.util.Log
 import com.yonatanariel.sleepsound.core.AutoTap
 import com.yonatanariel.sleepsound.core.Describe
 import com.yonatanariel.sleepsound.core.Event
+import com.yonatanariel.sleepsound.core.Notify
 import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.RingerMode
 import com.yonatanariel.sleepsound.core.Rules
 import com.yonatanariel.sleepsound.core.Workflow
 
@@ -20,10 +22,12 @@ object Runner {
             return
         }
         Log.i(TAG, "Running workflow ${workflow.id}: ${Describe.trigger(workflow.trigger)}")
-        when (workflow.action) {
+        when (val action = workflow.action) {
             is PlaySound -> PlayerService.start(context, workflow.id)
             // Taps happen in TapService while the app is on screen; nothing to do at the moment it opens.
             is AutoTap -> Unit
+            is Notify -> Reminders.post(context, workflow.id, action.title, action.text)
+            is RingerMode -> Ringer.apply(context, action.mode)
         }
     }
 

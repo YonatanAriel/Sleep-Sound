@@ -5,16 +5,23 @@ import com.yonatanariel.sleepsound.core.Action
 import com.yonatanariel.sleepsound.core.AppTrigger
 import com.yonatanariel.sleepsound.core.AutoTap
 import com.yonatanariel.sleepsound.core.BatteryCondition
+import com.yonatanariel.sleepsound.core.BatteryTempTrigger
 import com.yonatanariel.sleepsound.core.BatteryTrigger
+import com.yonatanariel.sleepsound.core.CalendarTrigger
 import com.yonatanariel.sleepsound.core.BluetoothTrigger
 import com.yonatanariel.sleepsound.core.ChargingCondition
 import com.yonatanariel.sleepsound.core.ChargingTrigger
 import com.yonatanariel.sleepsound.core.Condition
+import com.yonatanariel.sleepsound.core.Notify
 import com.yonatanariel.sleepsound.core.PlaySound
+import com.yonatanariel.sleepsound.core.RingerMode
+import com.yonatanariel.sleepsound.core.RoamingTrigger
 import com.yonatanariel.sleepsound.core.Sound
 import com.yonatanariel.sleepsound.core.TimeTrigger
 import com.yonatanariel.sleepsound.core.TimeWindow
 import com.yonatanariel.sleepsound.core.Trigger
+import com.yonatanariel.sleepsound.core.UsageSource
+import com.yonatanariel.sleepsound.core.UsageTrigger
 import com.yonatanariel.sleepsound.core.WifiCondition
 import com.yonatanariel.sleepsound.core.WifiTrigger
 import com.yonatanariel.sleepsound.core.Workflow
@@ -89,6 +96,24 @@ object Codec {
         is BluetoothTrigger -> JSONObject().put("type", "bluetooth").put("connected", t.connected).putOpt("device", t.deviceName)
         is WifiTrigger -> JSONObject().put("type", "wifi").put("connected", t.connected).putOpt("ssid", t.ssid)
         is AppTrigger -> JSONObject().put("type", "app").put("package", t.packageName).put("name", t.appName).put("opened", t.opened)
+        is CalendarTrigger -> JSONObject().put("type", "calendar").put("starts", t.starts)
+        is RoamingTrigger -> JSONObject().put("type", "roaming").put("started", t.started)
+        is BatteryTempTrigger -> JSONObject().put("type", "battery_temp").put("celsius", t.celsius)
+        is UsageTrigger -> JSONObject().apply {
+            put("type", "usage")
+            when (val src = t.source) {
+                UsageSource.Screen -> put("source", "screen")
+                UsageSource.Headphones -> put("source", "headphones")
+                is UsageSource.Apps -> {
+                    put("source", "apps")
+                    put("packages", JSONArray(src.packages))
+                    put("names", JSONArray(src.names))
+                }
+            }
+            put("minutes", t.minutes)
+            put("break", t.breakSeconds)
+            put("break_text", t.breakEndText)
+        }
     }
 
     private fun trigger(o: JSONObject): Trigger = when (val type = o.getString("type")) {
@@ -98,6 +123,20 @@ object Codec {
         "bluetooth" -> BluetoothTrigger(o.getBoolean("connected"), o.optString("device").ifEmpty { null })
         "wifi" -> WifiTrigger(o.getBoolean("connected"), o.optString("ssid").ifEmpty { null })
         "app" -> AppTrigger(o.getString("package"), o.getString("name"), o.optBoolean("opened", true))
+        "calendar" -> CalendarTrigger(o.getBoolean("starts"))
+        "roaming" -> RoamingTrigger(o.optBoolean("started", true))
+        "battery_temp" -> BatteryTempTrigger(o.getInt("celsius"))
+        "usage" -> UsageTrigger(
+            source = when (val src = o.getString("source")) {
+                "screen" -> UsageSource.Screen
+                "headphones" -> UsageSource.Headphones
+                "apps" -> UsageSource.Apps(strings(o.getJSONArray("packages")), strings(o.getJSONArray("names")))
+                else -> throw IllegalArgumentException("unknown usage source $src")
+            },
+            minutes = o.getInt("minutes"),
+            breakSeconds = o.getInt("break"),
+            breakEndText = o.optString("break_text", ""),
+        )
         else -> throw IllegalArgumentException("unknown trigger $type")
     }
 
@@ -151,6 +190,8 @@ object Codec {
             }
         }
         is AutoTap -> JSONObject().put("type", "auto_tap").put("ids", JSONArray(a.ids)).put("labels", JSONArray(a.labels))
+        is Notify -> JSONObject().put("type", "notify").put("title", a.title).put("text", a.text)
+        is RingerMode -> JSONObject().put("type", "ringer").put("mode", a.mode.name)
     }
 
     private fun action(o: JSONObject): Action = when (val type = o.getString("type")) {
@@ -167,6 +208,8 @@ object Codec {
             },
         )
         "auto_tap" -> AutoTap(strings(o.getJSONArray("ids")), strings(o.getJSONArray("labels")))
+        "notify" -> Notify(o.getString("title"), o.optString("text", ""))
+        "ringer" -> RingerMode(RingerMode.Mode.valueOf(o.getString("mode")))
         else -> throw IllegalArgumentException("unknown action $type")
     }
 

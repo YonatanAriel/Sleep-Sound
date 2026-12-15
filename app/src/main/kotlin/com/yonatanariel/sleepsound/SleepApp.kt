@@ -33,6 +33,11 @@ class SleepApp : Application() {
                 setShowBadge(false)
             }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Reminders from your workflows: breaks, workouts, battery and more."
+            }
+        )
         Monitor.sync(this)
         // Alarms can be lost (force stop, app update); setting them again on every start is cheap.
         Scheduler.reschedule(this)
@@ -42,5 +47,6 @@ class SleepApp : Application() {
         const val CH_PLAYING = "playing"
         const val CH_PROBLEMS = "problems"
         const val CH_MONITOR = "monitor"
+        const val CH_REMINDERS = "reminders"
     }
 }

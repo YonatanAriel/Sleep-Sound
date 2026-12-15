@@ -13,6 +13,8 @@ import com.yonatanariel.sleepsound.core.AppTrigger
 import com.yonatanariel.sleepsound.core.AutoTap
 import com.yonatanariel.sleepsound.core.Event
 import com.yonatanariel.sleepsound.core.Rules
+import com.yonatanariel.sleepsound.core.UsageSource
+import com.yonatanariel.sleepsound.core.UsageTrigger
 import com.yonatanariel.sleepsound.core.Workflow
 
 /**
@@ -43,6 +45,10 @@ class TapService : AccessibilityService() {
             val from = current
             current = pkg
             Runner.onEvent(this, Event.App(from, pkg))
+            UsageTracker.app = pkg
+            if (workflows().any { w -> w.enabled && (w.trigger as? UsageTrigger)?.source is UsageSource.Apps }) {
+                UsageTracker.refresh(this)
+            }
         }
         if (pkg == current) autoTap(pkg)
     }

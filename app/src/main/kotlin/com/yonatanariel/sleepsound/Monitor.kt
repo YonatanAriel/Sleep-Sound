@@ -11,6 +11,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -19,12 +23,18 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.CalendarContract
+import android.telephony.TelephonyManager
 import android.util.Log
+import com.yonatanariel.sleepsound.core.BatteryTempTrigger
 import com.yonatanariel.sleepsound.core.BatteryTrigger
+import com.yonatanariel.sleepsound.core.CalendarTrigger
 import com.yonatanariel.sleepsound.core.BluetoothTrigger
 import com.yonatanariel.sleepsound.core.ChargingTrigger
 import com.yonatanariel.sleepsound.core.Event
+import com.yonatanariel.sleepsound.core.RoamingTrigger
 import com.yonatanariel.sleepsound.core.Rules
+import com.yonatanariel.sleepsound.core.UsageTrigger
 import com.yonatanariel.sleepsound.core.WifiTrigger
 
 /**
@@ -36,6 +46,11 @@ class Monitor : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var registered = false
     private var lastBattery = -1
+    private var lastTemp = Int.MIN_VALUE
+    private var roaming: Boolean? = null
+    private var cellCallback: ConnectivityManager.NetworkCallback? = null
+    private var audioCallback: AudioDeviceCallback? = null
+    private var calendarObserver: ContentObserver? = null
     private var wifiUp: Boolean? = null
     private var wifiCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -49,7 +64,14 @@ class Monitor : Service() {
                     // The first value only sets the starting point; triggers fire on a change.
                     if (lastBattery >= 0 && level != lastBattery) emit(Event.Battery(lastBattery, level))
                     lastBattery = level
+                    val temp = intent.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
+                    if (temp != Int.MIN_VALUE) {
+                        if (lastTemp != Int.MIN_VALUE && temp != lastTemp) emit(Event.BatteryTemp(lastTemp, temp))
+                        lastTemp = temp
+                    }
                 }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT ->
+                    UsageTracker.refresh(this@Monitor)
                 BluetoothDevice.ACTION_ACL_CONNECTED -> emit(Event.Bluetooth(true, deviceName(intent)))
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> emit(Event.Bluetooth(false, deviceName(intent)))
             }
@@ -74,6 +96,9 @@ class Monitor : Service() {
         running = false
         if (registered) unregisterReceiver(receiver)
         wifiCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        cellCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
+        audioCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) }
+        calendarObserver?.let { contentResolver.unregisterContentObserver(it) }
         super.onDestroy()
     }
 
@@ -100,6 +125,9 @@ class Monitor : Service() {
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
             if (canBluetooth(this@Monitor)) {
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
                 addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
@@ -119,6 +147,60 @@ class Monitor : Service() {
         wifiCallback = cb
         // The callback reports the current state at once; that is the starting point, not a change.
         wifiUp = Device.wifiConnected(this)
+
+        // Roaming: checked whenever the mobile network changes.
+        roaming = isRoaming()
+        val cell = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = roamingChanged()
+            override fun onLost(network: Network) = roamingChanged()
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = roamingChanged()
+        }
+        try {
+            cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR).build(), cell)
+            cellCallback = cell
+        } catch (e: Exception) {
+            Log.w(TAG, "No mobile network callback: $e")
+        }
+
+        // Headphones, for usage timers.
+        val audio = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = UsageTracker.refresh(this@Monitor)
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = UsageTracker.refresh(this@Monitor)
+        }
+        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(audio, handler)
+        audioCallback = audio
+
+        // Calendar edits move the next meeting alarm.
+        if (MeetingWatch.canRead(this)) {
+            val obs = object : ContentObserver(handler) {
+                override fun onChange(selfChange: Boolean) {
+                    handler.removeCallbacksAndMessages(CALENDAR)
+                    handler.postAtTime({ MeetingWatch.arm(this@Monitor) }, CALENDAR, android.os.SystemClock.uptimeMillis() + 3000)
+                }
+            }
+            try {
+                contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, obs)
+                calendarObserver = obs
+            } catch (e: Exception) {
+                Log.w(TAG, "Can't watch the calendar: $e")
+            }
+        }
+        UsageTracker.refresh(this)
+    }
+
+    private fun isRoaming(): Boolean = try {
+        getSystemService(TelephonyManager::class.java)?.isNetworkRoaming == true
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun roamingChanged() {
+        handler.removeCallbacksAndMessages(ROAMING)
+        handler.postAtTime({
+            val now = isRoaming()
+            if (roaming != null && now != roaming) emit(Event.Roaming(now))
+            roaming = now
+        }, ROAMING, android.os.SystemClock.uptimeMillis() + 2000)
     }
 
     private fun wifiChanged() {
@@ -157,6 +239,8 @@ class Monitor : Service() {
         private const val TAG = "SleepMonitor"
         private const val ID = 7
         private val WIFI = Any()
+        private val ROAMING = Any()
+        private val CALENDAR = Any()
 
         @Volatile var running = false
             private set
@@ -165,16 +249,28 @@ class Monitor : Service() {
         private val KINDS = setOf(
             ChargingTrigger::class.java, BatteryTrigger::class.java,
             BluetoothTrigger::class.java, WifiTrigger::class.java,
+            CalendarTrigger::class.java, RoamingTrigger::class.java, BatteryTempTrigger::class.java,
         )
 
         fun canBluetooth(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
 
         /** True when an enabled workflow needs this service. */
-        fun needed(context: Context): Boolean = Rules.needs(Store(context).workflows).any { it in KINDS }
+        fun needed(context: Context): Boolean {
+            val list = Store(context).workflows
+            return Rules.needs(list).any { it in KINDS } || list.any { it.enabled && it.trigger is UsageTrigger }
+        }
+
+        /** Starts the service afresh, after a permission it uses was granted. */
+        fun restart(context: Context) {
+            if (running) context.stopService(Intent(context, Monitor::class.java))
+            sync(context)
+        }
 
         /** Starts or stops the service to match the workflows. Call after any change. */
         fun sync(context: Context) {
+            MeetingWatch.arm(context)
+            UsageTracker.refresh(context)
             val need = needed(context)
             val intent = Intent(context, Monitor::class.java)
             try {
