@@ -17,7 +17,18 @@ import com.yonatanariel.sleepsound.T.ctx
 import com.yonatanariel.sleepsound.T.device
 import com.yonatanariel.sleepsound.T.pkg
 import com.yonatanariel.sleepsound.T.sh
+import com.yonatanariel.sleepsound.core.AppTrigger
+import com.yonatanariel.sleepsound.core.AutoTap
+import com.yonatanariel.sleepsound.core.BatteryCondition
+import com.yonatanariel.sleepsound.core.BatteryTrigger
+import com.yonatanariel.sleepsound.core.BluetoothTrigger
+import com.yonatanariel.sleepsound.core.ChargingCondition
+import com.yonatanariel.sleepsound.core.ChargingTrigger
+import com.yonatanariel.sleepsound.core.Event
 import com.yonatanariel.sleepsound.core.Labels
+import com.yonatanariel.sleepsound.core.TimeWindow
+import com.yonatanariel.sleepsound.core.WifiCondition
+import com.yonatanariel.sleepsound.core.WifiTrigger
 import com.yonatanariel.sleepsound.core.PlaySound
 import com.yonatanariel.sleepsound.core.Sound
 import com.yonatanariel.sleepsound.core.TimeTrigger
@@ -321,6 +332,7 @@ class E2eTest {
 
         // Edit: untick Saturday.
         tap("rowTime")
+        device.wait(Until.findObject(By.text("Change time and days")), 5_000)!!.click()
         device.wait(Until.findObject(By.res("android:id/button1")), 5_000)!!.click()
         device.wait(Until.findObject(By.text("Saturday")), 5_000)!!.click()
         device.findObject(By.text(Pattern.compile("(?i)save"))).click()
@@ -446,6 +458,175 @@ class E2eTest {
         T.main { PlayerService.stop(ctx) }
         assertTrue(T.waitUntil(5_000) { !PlayerService.playing })
         store.workflows = emptyList()
+    }
+
+    @Test
+    fun t12_newWorkflowTypesSurviveSaving() {
+        val list = listOf(
+            Workflow(1, ChargingTrigger(true), PlaySound(), conditions = listOf(TimeWindow(23 * 60, 7 * 60, setOf(java.time.DayOfWeek.FRIDAY)))),
+            Workflow(2, BatteryTrigger(true, 20), PlaySound(), enabled = false, conditions = listOf(ChargingCondition(false), BatteryCondition(false, 10))),
+            Workflow(3, BluetoothTrigger(false, "Buds"), PlaySound(), conditions = listOf(WifiCondition(true, "Home"), WifiCondition(false))),
+            Workflow(4, WifiTrigger(true), PlaySound()),
+            Workflow(5, AppTrigger(AutoTap.YOUTUBE, "YouTube"), AutoTap.YOUTUBE_SKIP_ADS),
+        )
+        assertEquals(list, Codec.decode(Codec.encode(list)))
+        // An unknown condition skips that workflow rather than running it unchecked.
+        val unknown = Codec.encode(list.take(1)).replace("\"time_window\"", "\"moon_phase\"")
+        assertTrue(Codec.decode(unknown).isEmpty())
+    }
+
+    @Test
+    fun t13_conditionsDecideWhetherAnEventRuns() {
+        store.fadeIn = false
+        val now = ZonedDateTime.now()
+        val m = now.hour * 60 + now.minute
+        val notNow = TimeWindow((m + 120) % 1440, (m + 180) % 1440)
+        val now30 = TimeWindow((m + 1410) % 1440, (m + 30) % 1440)
+        store.workflows = listOf(Workflow(21, ChargingTrigger(true), PlaySound(), conditions = listOf(notNow)))
+        T.main { Runner.onEvent(ctx, Event.Charging(true)) }
+        Thread.sleep(3_000)
+        assertFalse("ran outside its time window", PlayerService.playing)
+        T.main { Runner.onEvent(ctx, Event.Charging(false)) }
+        Thread.sleep(1_000)
+        assertFalse("ran on the wrong event", PlayerService.playing)
+        store.workflows = listOf(Workflow(21, ChargingTrigger(true), PlaySound(), conditions = listOf(now30)))
+        T.main { Runner.onEvent(ctx, Event.Charging(true)) }
+        waitPlaying()
+        T.main { PlayerService.stop(ctx) }
+        waitStopped()
+        store.workflows = emptyList()
+    }
+
+    /** Plugging in the charger starts the sound, through the listening service, like at bedtime. */
+    @Test
+    fun t14_chargerPluggedInStartsTheSound() {
+        store.fadeIn = false
+        sh("dumpsys battery unplug")
+        try {
+            store.workflows = listOf(Workflow(31, ChargingTrigger(true), PlaySound()))
+            T.main { Monitor.sync(ctx) }
+            assertTrue("listening service didn't start", T.waitUntil(10_000) { Monitor.running })
+            Thread.sleep(1_500)
+            device.pressHome()
+            sh("dumpsys battery set ac 1")
+            waitPlaying()
+            T.note("t14 charger plugged in: sound started")
+            T.main { PlayerService.stop(ctx) }
+            waitStopped()
+            store.workflows = emptyList()
+            T.main { Monitor.sync(ctx) }
+            assertTrue("listening service didn't stop", T.waitUntil(10_000) { !Monitor.running })
+        } finally {
+            sh("dumpsys battery reset")
+            store.workflows = emptyList()
+        }
+    }
+
+    @Test
+    fun t15_batteryDropStartsTheSoundOnce() {
+        store.fadeIn = false
+        sh("dumpsys battery unplug")
+        try {
+            sh("dumpsys battery set level 30")
+            store.workflows = listOf(Workflow(41, BatteryTrigger(true, 20), PlaySound()))
+            T.main { Monitor.sync(ctx) }
+            assertTrue(T.waitUntil(10_000) { Monitor.running })
+            Thread.sleep(1_500)
+            sh("dumpsys battery set level 25")
+            Thread.sleep(2_000)
+            assertFalse("fired above the level", PlayerService.playing)
+            sh("dumpsys battery set level 19")
+            waitPlaying()
+            T.main { PlayerService.stop(ctx) }
+            waitStopped()
+            sh("dumpsys battery set level 18")
+            Thread.sleep(2_000)
+            assertFalse("fired again without crossing the level", PlayerService.playing)
+        } finally {
+            sh("dumpsys battery reset")
+            store.workflows = emptyList()
+            T.main { Monitor.sync(ctx) }
+        }
+    }
+
+    /** Turns on the Accessibility service the way the user would in Settings. */
+    private fun enableTapService() {
+        val me = "$pkg/${TapService::class.java.name}"
+        sh("settings put secure enabled_accessibility_services $me")
+        sh("settings put secure accessibility_enabled 1")
+        assertTrue("accessibility service didn't connect", T.waitUntil(15_000) { TapService.connected })
+        assertTrue(TapService.enabled(ctx))
+    }
+
+    @Test
+    fun t16_appOpeningStartsTheSound() {
+        store.fadeIn = false
+        enableTapService()
+        store.workflows = listOf(Workflow(51, AppTrigger("com.android.settings", "Settings"), PlaySound()))
+        device.pressHome()
+        Thread.sleep(4_000) // TapService reads workflows at most every 3 s
+        ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitPlaying()
+        T.note("t16 opening Settings started the sound")
+        T.main { PlayerService.stop(ctx) }
+        waitStopped()
+        device.pressHome()
+        store.workflows = emptyList()
+    }
+
+    /** The YouTube skip-ad workflow, on a stand-in screen with the same button id and label. */
+    @Test
+    fun t17_autoTapSkipsTheAd() {
+        enableTapService()
+        val testPkg = T.inst.context.packageName
+        store.workflows = listOf(Workflow(61, AppTrigger(testPkg, "Fake ad"), AutoTap.YOUTUBE_SKIP_ADS))
+        Thread.sleep(4_000)
+        FakeAdActivity.wrongTaps = 0
+        T.inst.context.startActivity(
+            android.content.Intent(T.inst.context, FakeAdActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        assertTrue("skip buttons not tapped (taps=${FakeAdActivity.taps})", T.waitUntil(15_000) { FakeAdActivity.taps >= 2 })
+        assertEquals("tapped an ordinary Skip button", 0, FakeAdActivity.wrongTaps)
+        T.note("t17 auto-tap pressed the skip button by id and by label")
+
+        // Turned off, it taps nothing.
+        store.workflows = listOf(Workflow(61, AppTrigger(testPkg, "Fake ad"), AutoTap.YOUTUBE_SKIP_ADS, enabled = false))
+        device.pressHome()
+        Thread.sleep(4_000)
+        T.inst.context.startActivity(
+            android.content.Intent(T.inst.context, FakeAdActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        Thread.sleep(5_000)
+        assertEquals("tapped while turned off", 0, FakeAdActivity.taps)
+        device.pressHome()
+        store.workflows = emptyList()
+    }
+
+    /** Builds a workflow and a condition through the app's own screens. */
+    @Test
+    fun t18_addWorkflowAndConditionInTheApp() {
+        store.workflows = emptyList()
+        T.launch()
+        tap("addWorkflowButton")
+        device.wait(Until.findObject(By.text("Charger plugged in or unplugged")), 5_000)!!.click()
+        device.wait(Until.findObject(By.text("Plugged in")), 5_000)!!.click()
+        assertTrue(T.waitUntil(6_000, 500) { textOf("rowTitle") == "Charger plugged in" })
+        assertEquals(ChargingTrigger(true), store.workflows.single().trigger)
+
+        tap("rowTitle")
+        device.wait(Until.findObject(By.text("Conditions (0)")), 5_000)!!.click()
+        device.wait(Until.findObject(By.text(Pattern.compile("(?i)add"))), 5_000)!!.click()
+        device.wait(Until.findObject(By.text("Charging")), 5_000)!!.click()
+        device.wait(Until.findObject(By.text("Not charging")), 5_000)
+        device.findObject(By.text("Charging"))!!.click()
+        device.wait(Until.findObject(By.text(Pattern.compile("(?i)save"))), 5_000)!!.click()
+        assertTrue(T.waitUntil(6_000, 500) { textOf("rowConditions") == "Only if while charging" })
+        assertEquals(listOf(ChargingCondition(true)), store.workflows.single().conditions)
+        T.shot("t18_workflow")
+
+        tap("rowDelete")
+        assertTrue(T.waitUntil(5_000) { store.workflows.isEmpty() })
+        assertTrue(T.waitUntil(10_000) { !Monitor.running })
     }
 
     companion object {
