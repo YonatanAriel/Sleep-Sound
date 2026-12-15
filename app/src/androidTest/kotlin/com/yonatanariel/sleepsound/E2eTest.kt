@@ -29,6 +29,13 @@ import com.yonatanariel.sleepsound.core.Labels
 import com.yonatanariel.sleepsound.core.TimeWindow
 import com.yonatanariel.sleepsound.core.WifiCondition
 import com.yonatanariel.sleepsound.core.WifiTrigger
+import com.yonatanariel.sleepsound.core.BatteryTempTrigger
+import com.yonatanariel.sleepsound.core.CalendarTrigger
+import com.yonatanariel.sleepsound.core.Notify
+import com.yonatanariel.sleepsound.core.RingerMode
+import com.yonatanariel.sleepsound.core.RoamingTrigger
+import com.yonatanariel.sleepsound.core.UsageSource
+import com.yonatanariel.sleepsound.core.UsageTrigger
 import com.yonatanariel.sleepsound.core.PlaySound
 import com.yonatanariel.sleepsound.core.Sound
 import com.yonatanariel.sleepsound.core.TimeTrigger
@@ -627,6 +634,160 @@ class E2eTest {
         tap("rowDelete")
         assertTrue(T.waitUntil(5_000) { store.workflows.isEmpty() })
         assertTrue(T.waitUntil(10_000) { !Monitor.running })
+    }
+
+    /** Every ready-made workflow survives saving and loading. */
+    @Test
+    fun t19_presetsSurviveSaving() {
+        var id = 100L
+        val all = Presets.ALL.flatMap { p -> p.build(id).also { id += 10 } }
+        assertTrue(all.size >= 10)
+        assertEquals(all, Codec.decode(Codec.encode(all)))
+        val more = listOf(
+            Workflow(1, CalendarTrigger(false), RingerMode(RingerMode.Mode.RESTORE)),
+            Workflow(2, RoamingTrigger(), Notify("Roaming", "")),
+            Workflow(3, UsageTrigger(UsageSource.Headphones, 50, 600, "Back on"), Notify("Off", "x")),
+        )
+        assertEquals(more, Codec.decode(Codec.encode(more)))
+    }
+
+    private fun reminderShown(title: String, timeoutMs: Long = 10_000): Boolean =
+        T.waitUntil(timeoutMs, 500) {
+            ctx.getSystemService(NotificationManager::class.java).activeNotifications.any {
+                it.notification.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == title
+            }
+        }
+
+    private fun clearReminders() = ctx.getSystemService(NotificationManager::class.java).cancelAll()
+
+    @Test
+    fun t20_reminderActionShowsANotification() {
+        clearReminders()
+        val w = Workflow(71, TimeTrigger(18, 0, setOf(java.time.DayOfWeek.SUNDAY)), Notify("Workout", "Lower body today."))
+        store.workflows = listOf(w)
+        T.main { Runner.run(ctx, w) }
+        assertTrue("reminder not shown", reminderShown("Workout"))
+        clearReminders()
+        store.workflows = emptyList()
+    }
+
+    @Test
+    fun t21_hotBatteryWarns() {
+        clearReminders()
+        sh("dumpsys battery unplug")
+        try {
+            sh("dumpsys battery set temp 300")
+            store.workflows = listOf(Workflow(81, BatteryTempTrigger(42), Notify("Battery is hot", "Let it cool down.")))
+            T.main { Monitor.sync(ctx) }
+            assertTrue(T.waitUntil(10_000) { Monitor.running })
+            Thread.sleep(2_000)
+            sh("dumpsys battery set temp 400")
+            Thread.sleep(2_000)
+            assertFalse("warned below the limit", reminderShown("Battery is hot", 1_000))
+            sh("dumpsys battery set temp 450")
+            assertTrue("no heat warning", reminderShown("Battery is hot"))
+            T.note("t21 battery at 45 C showed the heat warning")
+        } finally {
+            sh("dumpsys battery reset")
+            clearReminders()
+            store.workflows = emptyList()
+            T.main { Monitor.sync(ctx) }
+        }
+    }
+
+    private val audioMgr get() = ctx.getSystemService(android.media.AudioManager::class.java)
+
+    @Test
+    fun t22_meetingSilencesThePhoneAndPutsItBack() {
+        sh("cmd notification allow_dnd $pkg")
+        assertTrue("no Do Not Disturb access", T.waitUntil(5_000) { Ringer.allowed(ctx) })
+        T.main { audioMgr.ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL }
+        ctx.getSharedPreferences("ringer", android.content.Context.MODE_PRIVATE).edit().clear().commit()
+        store.workflows = listOf(
+            Workflow(91, CalendarTrigger(true), RingerMode(RingerMode.Mode.SILENT)),
+            Workflow(92, CalendarTrigger(false), RingerMode(RingerMode.Mode.RESTORE)),
+        )
+        val meeting = { started: Boolean ->
+            ctx.sendBroadcast(
+                android.content.Intent(ctx, MeetingReceiver::class.java)
+                    .putExtra(MeetingWatch.EXTRA_STARTED, started)
+                    .putExtra(MeetingWatch.EXTRA_AT, System.currentTimeMillis()),
+            )
+        }
+        try {
+            meeting(true)
+            assertTrue("not silenced (mode ${audioMgr.ringerMode})", T.waitUntil(8_000) { audioMgr.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT })
+            meeting(false)
+            assertTrue("ringer not put back (mode ${audioMgr.ringerMode})", T.waitUntil(8_000) { audioMgr.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL })
+            T.note("t22 meeting start silenced the phone; meeting end put the ringer back")
+        } finally {
+            T.main { try { audioMgr.ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL } catch (_: SecurityException) {} }
+            sh("cmd notification disallow_dnd $pkg")
+            store.workflows = emptyList()
+        }
+    }
+
+    @Test
+    fun t23_calendarCanBeReadWithPermission() {
+        sh("pm grant $pkg ${Manifest.permission.READ_CALENDAR}")
+        assertTrue(MeetingWatch.canRead(ctx))
+        val now = System.currentTimeMillis()
+        MeetingWatch.events(ctx, now, now + 86_400_000L) // must not throw
+        store.workflows = listOf(Workflow(95, CalendarTrigger(true), RingerMode(RingerMode.Mode.SILENT)))
+        T.main { MeetingWatch.arm(ctx) }
+        store.workflows = emptyList()
+    }
+
+    /** 20-20-20 with short times: 1 minute of screen use, a 5 s break, then "back to it". */
+    @Test
+    fun t24_screenTimeTimerCountsOnlyWhileInUse() {
+        clearReminders()
+        sh("svc power stayon true")
+        device.wakeUp()
+        sh("wm dismiss-keyguard")
+        try {
+            store.workflows = listOf(
+                Workflow(101, UsageTrigger(UsageSource.Screen, 1, 5, "Back to it."), Notify("Eye break", "Look away for 20 seconds.")),
+            )
+            T.main { Monitor.sync(ctx) }
+            assertTrue(T.waitUntil(10_000) { Monitor.running })
+            assertTrue("screen not counted as in use", UsageTracker.screenInUse(ctx))
+            Thread.sleep(40_000)
+            assertFalse("fired before a minute of use", reminderShown("Eye break", 500))
+            assertTrue("no eye break after a minute", reminderShown("Eye break", 45_000))
+            assertTrue("no break-over alert", reminderShown("Break over", 20_000))
+            T.note("t24 screen-time timer: break after 1 min of use, then break-over alert")
+        } finally {
+            sh("svc power stayon false")
+            clearReminders()
+            store.workflows = emptyList()
+            T.main { Monitor.sync(ctx) }
+        }
+    }
+
+    /** Time in a chosen app counts only while that app is on screen. */
+    @Test
+    fun t25_appTimeTimer() {
+        clearReminders()
+        enableTapService()
+        sh("svc power stayon true")
+        try {
+            store.workflows = listOf(
+                Workflow(111, UsageTrigger(UsageSource.Apps(listOf("com.android.settings"), listOf("Settings")), 1, 60), Notify("Settings time", "")),
+            )
+            T.main { Monitor.sync(ctx) }
+            device.pressHome()
+            Thread.sleep(4_000)
+            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            assertTrue("no reminder after a minute in Settings", reminderShown("Settings time", 100_000))
+            T.note("t25 a minute in Settings showed the app-time reminder")
+        } finally {
+            device.pressHome()
+            sh("svc power stayon false")
+            clearReminders()
+            store.workflows = emptyList()
+            T.main { Monitor.sync(ctx) }
+        }
     }
 
     companion object {
