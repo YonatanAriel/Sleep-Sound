@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Sleep Sound</string>
+    <string name="tap_service_label">Sleep Sound workflows</string>
+    <string name="tap_service_description">Lets Sleep Sound see which app is open, for workflows that start when an app opens, and tap buttons you chose, such as YouTube\'s Skip ad. It doesn\'t read or store anything else.</string>
 </resources>

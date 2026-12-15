@@ -22,6 +22,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Log.i("SleepAlarm", "Rescheduling after ${intent.action}")
         Scheduler.reschedule(context)
+        Monitor.sync(context)
     }
 }
 

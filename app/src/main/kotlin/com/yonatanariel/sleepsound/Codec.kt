@@ -2,10 +2,21 @@ package com.yonatanariel.sleepsound
 
 import android.util.Log
 import com.yonatanariel.sleepsound.core.Action
+import com.yonatanariel.sleepsound.core.AppTrigger
+import com.yonatanariel.sleepsound.core.AutoTap
+import com.yonatanariel.sleepsound.core.BatteryCondition
+import com.yonatanariel.sleepsound.core.BatteryTrigger
+import com.yonatanariel.sleepsound.core.BluetoothTrigger
+import com.yonatanariel.sleepsound.core.ChargingCondition
+import com.yonatanariel.sleepsound.core.ChargingTrigger
+import com.yonatanariel.sleepsound.core.Condition
 import com.yonatanariel.sleepsound.core.PlaySound
 import com.yonatanariel.sleepsound.core.Sound
 import com.yonatanariel.sleepsound.core.TimeTrigger
+import com.yonatanariel.sleepsound.core.TimeWindow
 import com.yonatanariel.sleepsound.core.Trigger
+import com.yonatanariel.sleepsound.core.WifiCondition
+import com.yonatanariel.sleepsound.core.WifiTrigger
 import com.yonatanariel.sleepsound.core.Workflow
 import java.time.DayOfWeek
 import org.json.JSONArray
@@ -26,6 +37,9 @@ object Codec {
                 if (w.name.isNotEmpty()) put("name", w.name)
                 put("trigger", trigger(w.trigger))
                 put("action", action(w.action))
+                if (w.conditions.isNotEmpty()) {
+                    put("conditions", JSONArray().apply { w.conditions.forEach { put(condition(it)) } })
+                }
             })
         }
     }.toString()
@@ -41,6 +55,7 @@ object Codec {
                     action = action(o.getJSONObject("action")),
                     enabled = o.optBoolean("on", true),
                     name = o.optString("name", ""),
+                    conditions = conditions(o.optJSONArray("conditions")),
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "Skipping workflow $i: ${e.message}")
@@ -67,18 +82,56 @@ object Codec {
             put("type", "time")
             put("h", t.hour)
             put("m", t.minute)
-            put("days", JSONArray().apply { t.days.sortedBy { it.value }.forEach { put(it.value) } })
+            put("days", days(t.days))
         }
+        is ChargingTrigger -> JSONObject().put("type", "charging").put("connected", t.connected)
+        is BatteryTrigger -> JSONObject().put("type", "battery").put("below", t.below).put("percent", t.percent)
+        is BluetoothTrigger -> JSONObject().put("type", "bluetooth").put("connected", t.connected).putOpt("device", t.deviceName)
+        is WifiTrigger -> JSONObject().put("type", "wifi").put("connected", t.connected).putOpt("ssid", t.ssid)
+        is AppTrigger -> JSONObject().put("type", "app").put("package", t.packageName).put("name", t.appName).put("opened", t.opened)
     }
 
     private fun trigger(o: JSONObject): Trigger = when (val type = o.getString("type")) {
         "time" -> timeTrigger(o)
+        "charging" -> ChargingTrigger(o.getBoolean("connected"))
+        "battery" -> BatteryTrigger(o.getBoolean("below"), o.getInt("percent"))
+        "bluetooth" -> BluetoothTrigger(o.getBoolean("connected"), o.optString("device").ifEmpty { null })
+        "wifi" -> WifiTrigger(o.getBoolean("connected"), o.optString("ssid").ifEmpty { null })
+        "app" -> AppTrigger(o.getString("package"), o.getString("name"), o.optBoolean("opened", true))
         else -> throw IllegalArgumentException("unknown trigger $type")
+    }
+
+    private fun days(days: Set<DayOfWeek>) = JSONArray().apply { days.sortedBy { it.value }.forEach { put(it.value) } }
+
+    private fun days(a: JSONArray?): Set<DayOfWeek> =
+        if (a == null) emptySet() else (0 until a.length()).map { DayOfWeek.of(a.getInt(it)) }.toSet()
+
+    // Conditions. One unknown condition skips the workflow, because running it unchecked is worse.
+
+    private fun condition(c: Condition): JSONObject = when (c) {
+        is TimeWindow -> JSONObject().put("type", "time_window").put("start", c.startMinute).put("end", c.endMinute).put("days", days(c.days))
+        is ChargingCondition -> JSONObject().put("type", "charging").put("charging", c.charging)
+        is BatteryCondition -> JSONObject().put("type", "battery").put("below", c.below).put("percent", c.percent)
+        is WifiCondition -> JSONObject().put("type", "wifi").put("connected", c.connected).putOpt("ssid", c.ssid)
+    }
+
+    private fun conditions(a: JSONArray?): List<Condition> {
+        if (a == null) return emptyList()
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            when (val type = o.getString("type")) {
+                "time_window" -> TimeWindow(o.getInt("start"), o.getInt("end"), days(o.optJSONArray("days")))
+                "charging" -> ChargingCondition(o.getBoolean("charging"))
+                "battery" -> BatteryCondition(o.getBoolean("below"), o.getInt("percent"))
+                "wifi" -> WifiCondition(o.getBoolean("connected"), o.optString("ssid").ifEmpty { null })
+                else -> throw IllegalArgumentException("unknown condition $type")
+            }
+        }
     }
 
     private fun timeTrigger(o: JSONObject): TimeTrigger {
         val d = o.getJSONArray("days")
-        return TimeTrigger(o.getInt("h"), o.getInt("m"), (0 until d.length()).map { DayOfWeek.of(d.getInt(it)) }.toSet())
+        return TimeTrigger(o.getInt("h"), o.getInt("m"), days(d))
     }
 
     // Actions
@@ -97,6 +150,7 @@ object Codec {
                 })
             }
         }
+        is AutoTap -> JSONObject().put("type", "auto_tap").put("ids", JSONArray(a.ids)).put("labels", JSONArray(a.labels))
     }
 
     private fun action(o: JSONObject): Action = when (val type = o.getString("type")) {
@@ -112,6 +166,9 @@ object Codec {
                 )
             },
         )
+        "auto_tap" -> AutoTap(strings(o.getJSONArray("ids")), strings(o.getJSONArray("labels")))
         else -> throw IllegalArgumentException("unknown action $type")
     }
+
+    private fun strings(a: JSONArray) = (0 until a.length()).map { a.getString(it) }
 }

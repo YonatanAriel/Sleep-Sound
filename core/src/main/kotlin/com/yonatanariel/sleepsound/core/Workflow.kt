@@ -69,7 +69,7 @@ data class PlaySound(val sound: Sound? = null) : Action
 
 /**
  * While the trigger's app is on screen, taps any button whose view id contains one of [ids] or
- * whose text or description starts with one of [labels]. Works through the Accessibility service.
+ * whose text or description is one of [labels] (ignoring case). Works through the Accessibility service.
  */
 data class AutoTap(val ids: List<String>, val labels: List<String>) : Action {
     companion object {
@@ -78,7 +78,9 @@ data class AutoTap(val ids: List<String>, val labels: List<String>) : Action {
         /** The YouTube "Skip ad" button, by its view ids and its label in common languages. */
         val YOUTUBE_SKIP_ADS = AutoTap(
             ids = listOf("skip_ad_button", "skip_ad", "modern_skip_ad"),
-            labels = listOf("Skip ad", "Skip ads", "Skip", "דלג", "דילוג", "Passer", "Saltar", "Überspringen", "Пропустить"),
+            // Labels are a fallback for when YouTube renames the view ids. Kept specific to ads, so
+            // they never match an ordinary "Skip" button elsewhere in the app.
+            labels = listOf("Skip ad", "Skip ads", "דילוג על המודעה", "דילוג על מודעה", "דילוג על המודעות"),
         )
     }
 }

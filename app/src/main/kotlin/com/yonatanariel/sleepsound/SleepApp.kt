@@ -25,6 +25,15 @@ class SleepApp : Application() {
                 enableVibration(false)
             }
         )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_MONITOR, "Watching for triggers", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Shown while a workflow waits for the charger, battery, Wi-Fi or Bluetooth. You can hide it."
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+            }
+        )
+        Monitor.sync(this)
         // Alarms can be lost (force stop, app update); setting them again on every start is cheap.
         Scheduler.reschedule(this)
     }
@@ -32,5 +41,6 @@ class SleepApp : Application() {
     companion object {
         const val CH_PLAYING = "playing"
         const val CH_PROBLEMS = "problems"
+        const val CH_MONITOR = "monitor"
     }
 }
