@@ -16,6 +16,8 @@ data class Workflow(
     val action: Action,
     val enabled: Boolean = true,
     val name: String = "",
+    /** All of these must hold when the trigger fires, or the action is skipped. */
+    val conditions: List<Condition> = emptyList(),
 )
 
 /** What starts a workflow. */
@@ -64,6 +66,22 @@ sealed interface Action
 
 /** Plays a sound file. [sound] null means "use the sound settings on the main screen". */
 data class PlaySound(val sound: Sound? = null) : Action
+
+/**
+ * While the trigger's app is on screen, taps any button whose view id contains one of [ids] or
+ * whose text or description starts with one of [labels]. Works through the Accessibility service.
+ */
+data class AutoTap(val ids: List<String>, val labels: List<String>) : Action {
+    companion object {
+        const val YOUTUBE = "com.google.android.youtube"
+
+        /** The YouTube "Skip ad" button, by its view ids and its label in common languages. */
+        val YOUTUBE_SKIP_ADS = AutoTap(
+            ids = listOf("skip_ad_button", "skip_ad", "modern_skip_ad"),
+            labels = listOf("Skip ad", "Skip ads", "Skip", "דלג", "דילוג", "Passer", "Saltar", "Überspringen", "Пропустить"),
+        )
+    }
+}
 
 /** How to play a sound. */
 data class Sound(
