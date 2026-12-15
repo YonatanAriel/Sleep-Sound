@@ -1,0 +1,113 @@
+version: 2.1
+
+# Builds Sleep Sound and runs the emulator tests on Android 11, 14 and 15.
+# Runs on CircleCI's free plan, so GitHub's Actions minutes are not used.
+
+commands:
+  use-jdk17:
+    steps:
+      - run:
+          name: Use JDK 17
+          command: |
+            jdk=$(ls -d /usr/lib/jvm/*17* 2>/dev/null | head -1)
+            if [ -n "$jdk" ]; then echo "export JAVA_HOME=$jdk; export PATH=$jdk/bin:\$PATH" >> "$BASH_ENV"; fi
+            . "$BASH_ENV"; java -version
+
+jobs:
+  build:
+    machine:
+      image: android:default
+    resource_class: medium
+    working_directory: ~/repo
+    environment:
+      VERSION_NUMBER: << pipeline.number >>
+    steps:
+      - checkout
+      - use-jdk17
+      - restore_cache:
+          keys:
+            - gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "app/build.gradle.kts" }}
+            - gradle-v1-
+      - run:
+          name: Unit tests and APKs
+          command: |
+            set -o pipefail
+            ./gradlew --no-daemon :core:test :app:assembleRelease :app:assembleReleaseAndroidTest 2>&1 | tee build.log || {
+              echo "BUILD FAILED:"; grep -E '^e: |error:|FAILED|What went wrong|> ' build.log | head -60; exit 1; }
+      - save_cache:
+          key: gradle-v1-{{ checksum "gradle/wrapper/gradle-wrapper.properties" }}-{{ checksum "app/build.gradle.kts" }}
+          paths:
+            - ~/.gradle/caches
+            - ~/.gradle/wrapper
+      - run:
+          name: Collect APKs
+          command: |
+            mkdir -p apk
+            cp app/build/outputs/apk/release/app-release.apk apk/sleep-sound.apk
+            cp app/build/outputs/apk/androidTest/release/app-release-androidTest.apk apk/tests.apk
+            ls -la apk
+      - store_artifacts:
+          path: apk
+      - store_test_results:
+          path: core/build/test-results/test
+      - persist_to_workspace:
+          root: .
+          paths: [apk]
+
+  device-test:
+    parameters:
+      api:
+        type: integer
+    machine:
+      image: android:default
+    resource_class: large
+    working_directory: ~/repo
+    steps:
+      - checkout
+      - attach_workspace:
+          at: .
+      - run:
+          name: Make a 9-hour fan-noise test file
+          command: |
+            command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null; }
+            ffmpeg -hide_banner -loglevel error -f lavfi -i "anoisesrc=d=600:c=brown:r=16000:a=0.4" -ac 1 -c:a libmp3lame -b:a 16k -write_xing 0 seg.mp3
+            ffmpeg -hide_banner -loglevel error -stream_loop 53 -i seg.mp3 -c copy -write_xing 0 -map_metadata -1 fan_9h.mp3
+            ls -la fan_9h.mp3
+      - run:
+          name: Create the test phone (API << parameters.api >>)
+          command: |
+            IMG="system-images;android-<< parameters.api >>;google_apis;x86_64"
+            { yes || true; } | sdkmanager "$IMG" > /dev/null
+            echo "no" | avdmanager create avd -n test -k "$IMG" -d pixel_5 --force
+            cfg=~/.android/avd/test.avd/config.ini
+            sed -i '/^hw.ramSize/d; /^hw.cpu.ncore/d' "$cfg"
+            printf 'hw.ramSize=4096\nhw.cpu.ncore=4\n' >> "$cfg"
+      - run:
+          name: Start the emulator
+          background: true
+          command: emulator -avd test -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+      - run:
+          name: Wait for boot
+          no_output_timeout: 20m
+          command: |
+            circle-android wait-for-boot
+            adb shell settings put global window_animation_scale 0
+            adb shell settings put global transition_animation_scale 0
+            adb shell settings put global animator_duration_scale 0
+      - run:
+          name: Emulator tests on API << parameters.api >>
+          no_output_timeout: 30m
+          command: timeout 3600 bash .github/scripts/device-test.sh
+      - store_artifacts:
+          path: results
+          destination: results-api<< parameters.api >>
+
+workflows:
+  app:
+    jobs:
+      - build
+      - device-test:
+          requires: [build]
+          matrix:
+            parameters:
+              api: [30, 34, 35]

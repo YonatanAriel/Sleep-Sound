@@ -5,7 +5,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val run = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+// CircleCI pipeline number plus 20, so new builds install over the GitHub-built 1.0.11.
+val run = System.getenv("VERSION_NUMBER")?.toIntOrNull()?.plus(20)
+    ?: (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 
 android {
     namespace = "com.yonatanariel.sleepsound"
