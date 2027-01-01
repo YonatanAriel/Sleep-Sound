@@ -22,7 +22,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
       - name: Decode signing key
         env:
           KEYSTORE_B64: ${{ secrets.SLEEP_KEYSTORE_B64 }}
